@@ -57,22 +57,20 @@ def get_parse_file_vals_scip(res):
              }
 
 
-def parse_whole_file_scip(filename):
-    """ Read any of ".lower.log" or
-    ".upper.log" and it returns
-    data
+def progress_rows_scip(filename):
+    """Read complete progress rows, including those missed between polls."""
+    with open(filename) as stream:
+        rows = _progress_rows(stream)
+    result = []
+    for row in rows:
+        fields = row.split('|')
+        result.append(get_parse_file_vals_scip(fields[:1] + fields[-4:-2]))
+    return result
 
-    This is a variant of parse_particular_bound_scip -- It works by parsing the whole file at the end
-    """
-    with open(filename) as f:
-        data = f.readlines()
-    datarows = _progress_rows(data)
-    if len(datarows) > 0:
-        getn = lambda l: l[0:1] + l[-4:-2]
-        return [ get_parse_file_vals_scip(getn(k.split('|')))
-                for k in datarows ] + [ get_final_bound_scip(filename) ]
-    else:
-        return None
+
+def parse_whole_file_scip(filename):
+    """Return progress and final bounds from a completed debug log."""
+    return progress_rows_scip(filename) + [get_final_bound_scip(filename)]
 
 
 def parse_particular_bound_scip(filename, n_bound):
@@ -143,6 +141,14 @@ def parse_bounds_scip(p_lower, p_upper, filelower = None, fileupper = None, outp
     Process sentinels avoid delaying completed solves. The progress interval
     still permits early stopping on bounds while both workers are running.
     """
+    def worker_status(process, path, label):
+        status = check_process_end_scip(process, path, False)
+        if verbose and status != -1:
+            outcome = "Optimal solution found" if status == 1 else "Infeasible"
+            print(f"{label} BOUND: {outcome}")
+        return status
+
+    end_lower = end_upper = -1
     init_time = time.monotonic()
     i = {'primal': np.nan, 'dual': np.nan, 'time': np.nan}
     j = {'primal': np.nan, 'dual': np.nan, 'time': np.nan}
@@ -171,8 +177,10 @@ def parse_bounds_scip(p_lower, p_upper, filelower = None, fileupper = None, outp
                 if output is not None:
                     with open(output, 'a') as f:
                         f.write(f"ub,{j['primal']},{j['dual']},{j['time']}\n")
-        end_lower = check_process_end_scip(p_lower, filelower, verbose)
-        end_upper = check_process_end_scip(p_upper, fileupper, verbose)
+        if end_lower == -1:
+            end_lower = worker_status(p_lower, filelower, "LOWER")
+        if end_upper == -1:
+            end_upper = worker_status(p_upper, fileupper, "UPPER")
         if len(total_lower) > 0 and len(total_upper) > 0:
             total_upper[-1]['dual'] = np.inf if np.isnan(total_upper[-1]['dual']) else total_upper[-1]['dual'] # Fixing the problem with nan inside dual
             total_lower[-1]['dual'] = -np.inf if np.isnan(total_lower[-1]['dual']) else total_lower[-1]['dual']

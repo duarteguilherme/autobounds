@@ -1,4 +1,4 @@
-from .canonicalModel import canonicalModel
+from .complexity import DEFAULT_MAX_PARAMETERS
 from .Q import Query, Q, sub_list
 from .Program import Program
 from .DAG import DAG
@@ -26,7 +26,7 @@ from .data_utils import (
 )
 
 class Bounder:
-    def __init__(self, dag, number_values = None):
+    def __init__(self, dag, number_values=None, *, max_parameters=DEFAULT_MAX_PARAMETERS):
         """
         Causal problem has to have three elements: 
             a) canonicalModel: a canonical model;
@@ -38,10 +38,9 @@ class Bounder:
         unconf_roots corresponds to roots for which we have data 
         """
         number_values = dict(number_values or {})
-        self.canModel = canonicalModel()
         self.dag = dag
-        self.canModel.from_dag(self.dag, number_values)
-        self.Parser = Parser(dag, number_values)
+        self.Parser = Parser(dag, number_values, max_parameters=max_parameters)
+        self.canModel = self.Parser.canModel
         self.add_indep_constraints()
         self.number_values = { }
         for i in dag.V:
@@ -149,6 +148,18 @@ class Bounder:
                 "Confidence intervals are handled by causalProblem. Use causalProblem.solve(ci=True)."
             )
 
+    def query(self, expr, sign=1):
+        """Compatibility wrapper for historical query(expr, sign) calls."""
+        return self.p(expr, sign=sign)
+
+    def plot_graph(self):
+        """Display the causal graph using the optional plotting dependencies."""
+        return self.dag.plot()
+
+    def to_pip(self, filename, sense="max"):
+        """Export the current numerical program to a PIP file or StringIO."""
+        return self.write_program().to_pip(filename, sense=sense)
+
     def p(self, event, cond = None, sign = 1):
         """ 
         Wrapper for Parser.p
@@ -171,19 +182,12 @@ class Bounder:
                 raise Exception('.E does not accept = terms. Did you mean to use .p?')
             elif len(second_part[-1]) > 0:
                 raise Exception('Unexpected input in .E')
-        for i in range(self.number_values[main_var]):
-            if i == 0:
-                continue
-            try:
-                res = res + Q(i) * self.p(event + '=' + str(i))
-            except:
-                #  If this is the first evaluation, uses cond
-                # Then for the remaining evaluations (inside try)
-                # cond will be multiplied automatically (cond is None, or 1)
-                res = self.p(event + '=' + str(i), cond) #
-        return res
+        # Every outcome level must use the same conditioning population.
+        result = self.p(f"{event}=1", cond)
+        for i in range(2, self.number_values[main_var]):
+            result = result + Q(i) * self.p(f"{event}={i}", cond)
+        return result
 
-    
     def set_ate(self, ind, dep, cond = None):
         """ Recipe for declaring ATEs"""
         query = self.p(f'{dep}({ind}=1)=1', cond = cond) - self.p(f'{dep}({ind}=0)=1', cond = cond) 

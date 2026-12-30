@@ -5,7 +5,7 @@ from .data_utils import (
     generate_posterior_beta, generate_mn_sample, get_summary_from_raw, multiply_matrix_gaussian, solve_gaussian, solve_kl_p, get_dirichlet_sample, simplify_first_nodes, replace_first_nodes, transform_constraint, get_constraint_from_row, get_query_data_do
 )
 from .Bounder import Bounder
-from .canonicalModel import canonicalModel
+from .complexity import DEFAULT_MAX_PARAMETERS
 from .Q import Query, Q, sub_list
 from .Program import Program
 from .DAG import DAG
@@ -84,7 +84,7 @@ class causalProblem:
 
     _INTERNAL_ATTRS = {
         "_continuous_workflow", "_inference_workflow", "_replay_workflow",
-        "_default_bounder",
+        "_default_bounder", "_max_parameters",
         "_bounders",
         "_bounder_order",
         "_proxy_warned",
@@ -114,6 +114,8 @@ class causalProblem:
         continuous_outcome = False,
         continuous_bins = 5,
         continuous_method = "midpoint",
+        *,
+        max_parameters=DEFAULT_MAX_PARAMETERS,
     ):
         from .Bounder import Bounder
         if continuous_method == "conservative_binarized":
@@ -128,7 +130,9 @@ class causalProblem:
         else:
             continuous_outcome_name = None
             continuous_outcome_flag = bool(continuous_outcome)
-        object.__setattr__(self, "_default_bounder", Bounder(dag, number_values))
+        self._max_parameters = max_parameters
+        default = Bounder(dag, number_values, max_parameters=max_parameters)
+        object.__setattr__(self, "_default_bounder", default)
         object.__setattr__(self, "_bounders", {})
         object.__setattr__(self, "_bounder_order", [])
         object.__setattr__(self, "_proxy_warned", False)
@@ -153,10 +157,9 @@ class causalProblem:
         object.__setattr__(self, "_inference_workflow", InferenceWorkflow(self))
         object.__setattr__(self, "_replay_workflow", ReplayWorkflow(self))
 
-    @staticmethod
-    def _new_child_problem(dag, number_values):
+    def _new_child_problem(self, dag, number_values):
         """Construct component problems without imposing subclass constructors."""
-        return causalProblem(dag, number_values)
+        return causalProblem(dag, number_values, max_parameters=self._max_parameters)
 
     def _freeze_tabular(self, obj):
         return self._replay_workflow._freeze_tabular(obj)
@@ -465,7 +468,7 @@ class causalProblem:
             dag = deepcopy(self._default_bounder.dag)
         if number_values is None:
             number_values = deepcopy(self._default_bounder.number_values)
-        bounder = Bounder(dag, number_values)
+        bounder = Bounder(dag, number_values, max_parameters=self._max_parameters)
         self.add_bounder(bounder, name = name)
         return bounder
 

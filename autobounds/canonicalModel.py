@@ -1,5 +1,5 @@
 #from autobound.DAG import DAG
-import numpy as np
+from .complexity import DEFAULT_MAX_PARAMETERS, check_budget
 from itertools import product
 import math
 
@@ -106,7 +106,7 @@ class canonicalModel():
             params = filter_params(get_index(k,number_values,total), params, v)
         return params
 
-    def from_dag(self, dag, number_values = None):
+    def from_dag(self, dag, number_values=None, *, max_parameters=DEFAULT_MAX_PARAMETERS):
         """
         This method acoplates a DAG to a causalProblem.
         By doing this, it already defines all the parameters of this problem,
@@ -132,7 +132,7 @@ class canonicalModel():
         for v in self.dag.V:
             if v not in self.number_values:
                 self.number_values[v] = 2
-        self.set_parameters()
+        self.set_parameters(max_parameters=max_parameters)
     
     def set_number_parents(self):
         """
@@ -145,44 +145,19 @@ class canonicalModel():
             self.number_parents[v] = len(
                     [i for i in self.dag.find_parents_no_u(v) ])
     
-    def set_parameters(self):
-        self.number_canonical_variables = {}
-        # Needs order for c_comp --- alphanumeric
-        c_comp = list(self.c_comp)
-        c_comp = [ list(c) for c in c_comp ]
-        list(map(lambda a: a.sort(), c_comp))
-        c_comp.sort()
-        self.iso_params = { }
-        for v in self.dag.V:
-            # To find the number of possible functions
-            # Find first the number of ordered pairs for the independent variables,
-            # |A|, which is the product of the values of each variable
-            # Secondly, find te number of values for the dependent, contained 
-            # in self.number_values, |B|
-            # Finally, the number of canonical variables is 
-            # |B|^|A|
-            self.number_canonical_variables[v] = int( 
-                    pow(
-                        # B
-                        self.number_values[v],
-                        # A
-                        np.prod(
-                            tuple(( self.number_values[i] 
-                            for i in self.dag.find_parents_no_u(v) ))
-                        )
-                    )
-                )
-            self.iso_params[v] = [ v + i for i in 
-                    get_range_number_system(self.number_canonical_variables[v], 
-                    self.number_values[v]) ]
-        for c in c_comp:
-            self.parameters += list(
-                    product(*[ [ x + a for a in get_range_number_system(
-                            self.number_canonical_variables[x],
-                            self.number_values[x]) ]  for x in c ]
-                        )
-                    )
-        self.parameters = [ '.'.join(x) for x in self.parameters ]
-        self.parameters = list(set(self.parameters)) # Removing duplicated els
-        self.parameters.sort() # Sorting parameters
-
+    def set_parameters(self, *, max_parameters=DEFAULT_MAX_PARAMETERS):
+        """Enumerate joint types only after checking every component."""
+        report = self.dag.complexity(self.number_values)
+        check_budget(report, max_parameters)
+        self.number_canonical_variables = report["functions"]
+        self.iso_params = {
+            node: [node + code for code in get_range_number_system(
+                count, self.number_values[node]
+            )]
+            for node, count in self.number_canonical_variables.items()
+        }
+        self.parameters = sorted(
+            ".".join(tokens)
+            for component in report["components"]
+            for tokens in product(*(self.iso_params[v] for v in component))
+        )

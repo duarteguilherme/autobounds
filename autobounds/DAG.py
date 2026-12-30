@@ -45,6 +45,15 @@ class DAG:
                 self.set_u(i.strip())
         self.get_top_order()
 
+    def complexity(self, number_values=None):
+        """Count response functions and joint parameters without enumeration.
+
+        Cardinalities default to two. Component keys are sorted node tuples.
+        Counts precede any exclusions from assumptions or data.
+        """
+        from .complexity import model_complexity
+        return model_complexity(self, number_values)
+
     def plot(self):
         """
         Visualise a causal DAG using networkx
@@ -52,6 +61,7 @@ class DAG:
         nodes = self.V.union(self.U)
         edges = self.E
         G = nx.DiGraph()    
+        G.add_nodes_from(nodes)
         G.add_edges_from(edges)
 
         generations = [gen for gen in nx.topological_generations(G)] # topological ordering

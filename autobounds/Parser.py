@@ -1,4 +1,5 @@
 from .canonicalModel import canonicalModel
+from .complexity import DEFAULT_MAX_PARAMETERS
 from .Q import Q, Query
 import numpy as np
 from itertools import product
@@ -171,10 +172,10 @@ class Parser():
     It will translate expressions written for DAGs 
     in terms of canonicalModels and vice-versa
     """
-    def __init__(self, dag, number_values = None):
+    def __init__(self, dag, number_values=None, *, max_parameters=DEFAULT_MAX_PARAMETERS):
         self.dag = dag
         self.canModel = canonicalModel()
-        self.canModel.from_dag(self.dag, number_values = number_values)
+        self.canModel.from_dag(dag, number_values, max_parameters=max_parameters)
         component_of = {
             token: component_id
             for component_id, component in enumerate(self.canModel.c_comp)
@@ -290,13 +291,23 @@ class Parser():
         to get P(Y(X=1)=1) constraint.
         sign can be 1, if positive, or -1, if negative.
         """
+        if cond is not None and not cond.strip():
+            raise ValueError("Condition cannot be empty. Omit cond for a marginal.")
+        for expression in (event, cond or ""):
+            if "|" in expression:
+                raise ValueError("Use the cond argument for conditioning.")
+            if "<" in expression or ">" in expression:
+                raise ValueError(
+                    "Inequalities are unsupported in events. Use explicit "
+                    "values such as D(Z=1)=1 & D(Z=0)=0."
+                )
         if cond is None:
-            return Q([ (sign, list(x)) for x in self.parse(event) ])
-        return Q(event = [ (sign, list(x)) 
-                          for x in self.parse(event + '&' + cond) ],
-                cond = [ (sign, list(x)) for x in self.parse(cond) ])
-    
-    
+            return Q([(sign, list(x)) for x in self.parse(event)])
+        return Q(
+            event=[(sign, list(x)) for x in self.parse(event + '&' + cond)],
+            cond=[(1, list(x)) for x in self.parse(cond)],
+        )
+
     def is_active(self, expr = '', ind = '', dep = ''):
         """ This method collects all the strata with respect to a direct edge from ind to dep
         

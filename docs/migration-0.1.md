@@ -13,6 +13,29 @@ The symbolic extra may require native cddlib/GMP development libraries to build.
 Existing environments retain previously installed dependencies; test a fresh
 environment when checking whether your application declares all its extras.
 
+## Moving from the archived notebooks
+
+Use the [maintained paper examples](paper_examples.md) for current scripts.
+For a single numerical problem, these calls work on `Bounder` and on the
+default bounder of `causalProblem`.
+
+| Historical operation | Current call |
+| --- | --- |
+| Signed event probability | `problem.p("Y(X=1)=1", sign=-1)` or `problem.query("Y(X=1)=1", -1)` |
+| Conditional probability | `problem.p("Y=1", cond="X=1")` |
+| Conditional mean of a numerically coded outcome | `problem.E("Y", cond="X=1")` |
+| Display graph | `dag.plot()` or `problem.plot_graph()` with the plot extra |
+| Export numerical program | `problem.to_pip("model.pip", sense="min")` after declaring the estimand |
+
+The second positional argument of `query` is the sign. The second positional
+argument of `p` is the conditioning event. Supply conditioning separately
+from the event and use explicit equalities joined by `&`. For instance,
+write `D(Z=1)=1 & D(Z=0)=0` for a binary increase.
+
+For multivalued outcomes, the conditional mean now conditions every term.
+Earlier results could mix conditional and marginal probabilities. Rerun
+affected analyses, including those using a negative conditional sign.
+
 ## Script entry points
 
 SCIP solving now starts workers using multiprocessing's spawn mechanism.

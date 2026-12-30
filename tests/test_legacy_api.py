@@ -14,3 +14,20 @@ from autobounds.canonicalModel import canonicalModel
 def test_unimplemented_legacy_helpers_fail_explicitly(function, args):
     with pytest.raises(NotImplementedError):
         function(*args)
+
+
+def test_historical_query_and_graph_and_export_shortcuts(monkeypatch):
+    from io import StringIO
+    from autobounds import DAG, Bounder, causalProblem
+
+    dag = DAG("X -> Y")
+    monkeypatch.setattr(dag, "plot", lambda: "plotted")
+    for constructor in (Bounder, causalProblem):
+        problem = constructor(dag)
+        assert problem.query("Y(X=1)=1", -1) == problem.p("Y(X=1)=1", sign=-1)
+        assert problem.plot_graph() == "plotted"
+        problem.add_prob_constraints()
+        problem.set_ate("X", "Y")
+        stream = StringIO()
+        problem.to_pip(stream, sense="min")
+        assert stream.getvalue().startswith("MINIMIZE")

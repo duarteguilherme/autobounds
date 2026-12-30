@@ -9,6 +9,11 @@ examples or installation instructions for the current package.
   Two reached a solver and one was an import/graph template; this does not
   establish that their complete workflows still run. Notebook relative paths
   may require the original directory layout. Outputs have not been regenerated.
+  **Known labeling error** in `apsa2023/klm_demo.ipynb` and
+  `klm_demo_relaxassumptions.ipynb` ([issue #16](https://github.com/duarteguilherme/autobounds/issues/16)).
+  The plotting cell reverses the coding in the narrative. To match the
+  narrative, use `data.D.map({0: "white civ", 1: "black civ"})`.
+  Verify the source data coding before interpreting the archived figures.
 - `docker/`: original Ubuntu 20.04/Python 3.8 recipe and SCIP source archive.
   Python 3.8 is below the current package minimum of 3.10. The recipe also
   expects an externally supplied repository ZIP. It was not rebuilt.

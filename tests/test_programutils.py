@@ -86,7 +86,7 @@ def test_zero_deadline_does_not_wait_for_workers(monkeypatch, tmp_path):
     assert result[0]['end'] == result[1]['end'] == -1
 
 
-def test_monitor_wakes_on_worker_completion_and_preserves_bounds(monkeypatch, tmp_path):
+def test_monitor_wakes_on_worker_completion_and_preserves_bounds(monkeypatch, tmp_path, capsys):
     lower, upper = _FakeProcess(), _FakeProcess()
     lower_log, upper_log = tmp_path / "lower.log", tmp_path / "upper.log"
     lower_log.touch()
@@ -110,7 +110,10 @@ def test_monitor_wakes_on_worker_completion_and_preserves_bounds(monkeypatch, tm
     monkeypatch.setattr(pu, "wait_for_processes", finish_upper)
     monkeypatch.setattr(pu.time, "sleep", reject_sleep)
     result = pu.parse_bounds_scip(lower, upper, filelower=lower_log,
-                                 fileupper=upper_log, verbose=False)
+                                 fileupper=upper_log, verbose=True)
+    output = capsys.readouterr().out
+    assert output.count("LOWER BOUND: Optimal solution found") == 1
+    assert output.count("UPPER BOUND: Optimal solution found") == 1
     assert len(waits) == 1
     assert result[0]["primal"] == result[0]["dual"] == -0.5
     assert result[1]["primal"] == result[1]["dual"] == 0.5

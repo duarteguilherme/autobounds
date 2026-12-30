@@ -62,6 +62,7 @@ def plot_bounds(traj,
     require_optional('plotnine', 'plot')
     from plotnine import (ggplot,
                           geom_errorbar,
+                          geom_point,
                           geom_ribbon,
                           geom_line,
                           geom_hline,
@@ -123,6 +124,12 @@ def plot_bounds(traj,
                   lineend='square',
                   size=1
                   )
+    if len(traj) == 1:
+        # Presolve can finish before SCIP emits a single progress row.
+        p = ggplot(traj)
+        for side in ("lb", "ub"):
+            p += geom_point(aes(x="seconds", y=side + ".dual"), color=red, size=5)
+            p += geom_point(aes(x="seconds", y=side + ".prim"), color=darkblue, size=2)
     if lb_theory is not None and ub_theory is not None:
         # Define the plot data first
         # Only use the last result to generate error_bar
@@ -152,6 +159,6 @@ def plot_bounds(traj,
                                       ),
               text=element_text(family=family)
               ) + \
-        xlim(0, 1.15 * max(traj['seconds']))
+        xlim(0, max(0.01, 1.15 * max(traj['seconds'])))
     return p
     

@@ -81,6 +81,49 @@ Constant tautologies are recognized exactly from their decimal tokens. False
 relations are retained for SCIP to evaluate with its normal feasibility tolerance. For new single-problem
 code, `Bounder` can replace `causalProblem` in this example.
 
+### Before building a large model
+
+Use `dag.complexity(number_values)` before constructing a numerical problem.
+It counts response functions without listing them. For example,
+
+```python
+from autobounds import DAG
+
+dag = DAG("Z -> X, X -> Y, U -> X, U -> Y", unob="U")
+report = dag.complexity({"X": 3})
+print(report["functions"])         # X has 9, Y has 8, Z has 2
+print(report["components"])        # X and Y jointly have 72, Z has 2
+print(report["total_parameters"])  # 74
+```
+
+Each node with K values and R combinations of observed parent values has
+K**R response functions. Counts multiply within a latent component and add
+across components. These counts precede simplification. They do not predict
+solver runtime or peak memory.
+
+`Bounder`, `causalProblem`, and `Parser` stop before enumeration above
+1,000,000 total parameters by default. Pass a positive integer as
+`max_parameters` to change that budget. Setting `max_parameters=None` removes
+the budget and can exhaust memory. Extremely large exponents are rejected
+even during counting to avoid allocating enormous integers.
+
+### Inspect solver progress
+
+Install the [plot extra](#optional-features) and use the following inside
+the same main guard as the solve.
+
+```python
+program.run_scip(verbose=False, track_progress=True)
+chart = program.plot()
+chart.save("bounds.png")
+print(program.res_scip)
+```
+
+Tracking retains reported primal and dual bounds in memory for the latest
+solve. A solve completed in presolve may provide only one point. Plotting
+requires both workers to have reported bounds. Ordinary solves still clean
+up temporary logs. Debug mode writes logs in the working directory.
+
 ## Polynomial simplification
 
 Use `program.simplify()` before `run_scip()` to collect repeated terms, remove

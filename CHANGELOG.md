@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Correct conditional signs and multivalued conditional means. Reject
+  ambiguous conditional syntax with examples of supported queries.
+- Add `DAG.complexity()` and a configurable default limit of one million
+  numerical response parameters. Share the canonical model with the parser.
+- Support historical `query(expr, sign)`, `plot_graph()` and `to_pip()` calls.
+- Retain SCIP progress on request with `run_scip(track_progress=True)` so
+  `Program.plot()` works after temporary log cleanup, including presolve.
+  Debug logs remain in the working directory after the program is discarded.
+
 - Add symbolic equality and inequality declarations through `add_assumption`;
   automatically eliminate proved zero types while retaining population
   constraints. Keep `add_homogeneity` as a separate declaration.

@@ -132,3 +132,26 @@ def test_clean_list():
 def test_clean_list_cancels_terms_with_redundant_unit_factors():
     assert clean_list([(1, ['1', 'x']), (-1, ['x'])]) == []
     assert clean_list([(2, ['1', '1']), (-1, ['1'])]) == [(1, ['1'])]
+
+
+def test_conditional_expectation_weights_every_level_in_same_population():
+    problem = causalProblem(DAG("X -> Y"), {"Y": 3})
+    expected = Q(problem.p("Y=1&X=1") + Q(2) * problem.p("Y=2&X=1"),
+                 cond=problem.p("X=1"))
+    assert problem.E("Y", cond="X=1") == expected
+
+
+def test_conditional_sign_only_negates_numerator():
+    expected = Q(problem1.p("Y=1&D=1", sign=-1), cond=problem1.p("D=1"))
+    assert problem1.p("Y=1", cond="D=1", sign=-1) == expected
+
+
+@pytest.mark.parametrize("event, condition, message", [
+    ("Y=1|D=1", None, "cond argument"),
+    ("Y=1", "  ", "empty"),
+    ("Y=1", "D>0", "Inequalities"),
+    ("Y<1", "D=1", "Inequalities"),
+])
+def test_invalid_condition_syntax_is_actionable(event, condition, message):
+    with pytest.raises(ValueError, match=message):
+        problem1.p(event, cond=condition)

@@ -125,6 +125,7 @@ class InferenceWorkflow:
             replay_bounder = Bounder(
                 deepcopy(context._default_bounder.dag),
                 deepcopy(context._default_bounder.number_values),
+                max_parameters=context._max_parameters,
             )
             for step in context._operation_log:
                 method = step["method"]

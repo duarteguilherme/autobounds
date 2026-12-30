@@ -1,12 +1,8 @@
 from fractions import Fraction
-import random
 from .ProgramUtils import (
-    change_constraint_parameter_value, parse_whole_file_scip, plot_bounds,
+    change_constraint_parameter_value, plot_bounds,
 )
-import os
 
-
-alphanum = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 
 class Program:
     """Polynomial constraints and an objective for SCIP or PIP export.
@@ -21,17 +17,9 @@ class Program:
         self.res_scip = None
         self._scip_bounds = None
         self.last_result = None
-        self.scip_lower_filename = ''.join(random.choices(alphanum, k = 16)) + '.log2n'
-        self.scip_upper_filename = ''.join(random.choices(alphanum, k = 16)) + '.log2n'
-
-    def __del__(self):
-        try:
-            if os.path.exists(self.scip_lower_filename):
-                os.remove(self.scip_lower_filename)
-            if os.path.exists(self.scip_upper_filename):
-                os.remove(self.scip_upper_filename)
-        except Exception:
-            pass
+        self.scip_lower_filename = None
+        self.scip_upper_filename = None
+        self._progress = None
 
     def simplify(self):
         """Simplify in place while retaining fixed-variable equations and domains.
@@ -59,12 +47,8 @@ class Program:
         }
 
     def plot(self):
+        """Plot primal and dual bounds retained by run_scip(track_progress=True)."""
         self.track_result_scip()
-        self.res_scip = self.res_scip.loc[lambda k: k.seconds != 'time']
-        self.res_scip = self.res_scip.astype(float)
-        self.res_scip = self.res_scip.sort_values(['seconds'])
-        self.res_scip = self.res_scip.fillna(method = 'ffill')
-        self.res_scip = self.res_scip.fillna(method = 'bfill')
         return plot_bounds(self.res_scip)
 
     def linearize(self, limits=(None, None), **options):
@@ -77,25 +61,24 @@ class Program:
         return self.compile(limits).linearize(**options)
       
     def track_result_scip(self):
-        """ 
-        After running the optimization, this method obtains data from 
-        the optimization routine and saves it into self.res_scip
-        """
-        res_lower = parse_whole_file_scip(self.scip_lower_filename)
-        res_upper = parse_whole_file_scip(self.scip_upper_filename)
-        if not res_lower and not res_upper:
-            return None
-        if not res_lower or not res_upper:
-            return None
+        """Align the latest known bounds without backfilling future values."""
+        if self._progress is None:
+            raise RuntimeError("Run run_scip(track_progress=True) before plotting")
         import pandas as pd
-        df_lower = pd.DataFrame(res_lower)
-        df_upper = pd.DataFrame(res_upper)
-        df_lower = df_lower.rename({'time':'seconds', 'dual': 'lb.dual',
-                                    'primal':'lb.prim'}, axis = 1)
-        df_upper = df_upper.rename({'time':'seconds', 'dual': 'ub.dual',
-                                    'primal':'ub.prim'}, axis = 1)
-        self.res_scip = df_lower.merge(df_upper, how = 'outer')
-    
+
+        frames = []
+        for prefix, rows in zip(("lb", "ub"), self._progress):
+            if not rows:
+                raise RuntimeError("SCIP reported no progress for one or both bounds")
+            frame = pd.DataFrame(rows, columns=["time", "dual", "primal"])
+            frame = frame.rename(columns={"time": "seconds", "dual": prefix + ".dual",
+                                          "primal": prefix + ".prim"})
+            frames.append(frame.groupby("seconds").last())
+        aligned = pd.concat(frames, axis=1).sort_index().ffill().dropna()
+        if aligned.empty:
+            raise RuntimeError("SCIP did not report both primal and dual bounds")
+        self.res_scip = aligned.reset_index()
+
     def optimize_remove_numeric_lines(self):
         """Remove exact constant tautologies without rescaling contradictions."""
         from .model import Constraint, Polynomial
@@ -153,11 +136,14 @@ class Program:
         return eliminate_zero_variables(model) if eliminate_zeros else model
 
     def run_scip(self, verbose=True, epsilon=-10, theta=0.01, maxtime=None,
-                 debug=False, limits=(None, None), return_dgps=False, linearize=False):
+                 debug=False, limits=(None, None), return_dgps=False, linearize=False,
+                 track_progress=False):
         """Compile and solve through the SCIP backend; retain legacy return values."""
         from .backends.scip import ScipBackend
         self._scip_bounds = None
         self.last_result = None
+        self._progress = self.res_scip = None
+        self.scip_lower_filename = self.scip_upper_filename = None
         backend = ScipBackend()
         model = self.compile(limits).without_tautologies()
         self.last_reduction = model.linearize() if linearize else None
@@ -165,11 +151,13 @@ class Program:
             model = self.last_reduction.model
         result = backend.solve(model,
                                verbose=verbose, epsilon=epsilon, theta=theta,
-                               maxtime=maxtime, debug=debug, return_dgps=return_dgps)
+                               maxtime=maxtime, debug=debug, return_dgps=return_dgps,
+                               track_progress=track_progress)
         if self.last_reduction is not None:
             result = self.last_reduction.restore_result(result)
         self.last_result = result
         self._scip_backend = backend
+        self._progress = backend.progress
         if debug:
             self.scip_lower_filename = backend.scip_lower_filename
             self.scip_upper_filename = backend.scip_upper_filename

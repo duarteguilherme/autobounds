@@ -4,7 +4,7 @@ import os
 import tempfile
 from functools import reduce
 from multiprocessing import get_context
-from .scip_logs import solve_scip, parse_bounds_scip
+from .scip_logs import solve_scip, parse_bounds_scip, progress_rows_scip
 from operator import eq, le, ge
 
 get_symb_func = {'==': eq, '<=': le, '>=': ge}
@@ -85,10 +85,11 @@ class ScipBackend:
                             EndpointResult.from_dict(bounds[1]), bounds[2], bounds[3], dgps)
 
     def solve(self, model, *, verbose=True, epsilon=-10, theta=0.01,
-              maxtime=None, debug=False, return_dgps=False):
+              maxtime=None, debug=False, return_dgps=False, track_progress=False):
         from contextlib import ExitStack
         from ..support import eliminate_zero_variables
         model = eliminate_zero_variables(model)
+        self.progress = None
         self.compiled_model = model
         self._inspection_models.clear()
         if not self.supports(model):
@@ -118,6 +119,13 @@ class ScipBackend:
                 bounds = parse_bounds_scip(
                     *processes, filelower=paths[0], fileupper=paths[1],
                     epsilon=epsilon, theta=theta, maxtime=maxtime, verbose=verbose)
+                if track_progress or debug:
+                    self.progress = []
+                    for path, endpoint in zip(paths, bounds[:2]):
+                        rows = progress_rows_scip(path)
+                        if endpoint.get("end") == 1:
+                            rows.append(endpoint)
+                        self.progress.append(rows)
                 dgps = None
                 if return_dgps:
                     dgps = {name: self._load_dgp(path)

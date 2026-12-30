@@ -118,6 +118,7 @@ class ReplayWorkflow:
         prototype = Bounder(
             deepcopy(context._default_bounder.dag),
             deepcopy(context._default_bounder.number_values),
+            max_parameters=context._max_parameters,
         )
         prototype.Parser._query_cache = {}
         replay_steps = []
@@ -280,6 +281,7 @@ class ReplayWorkflow:
         replay_bounder = Bounder(
             deepcopy(context._default_bounder.dag),
             deepcopy(context._default_bounder.number_values),
+            max_parameters=context._max_parameters,
         )
         rep_n_total = 0
         rep_m_total = 0

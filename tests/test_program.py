@@ -475,3 +475,42 @@ def test_pip_export_preserves_caller_owned_stream():
     program.parameters = ['objvar']
     program.to_pip(stream)
     assert 'objvar free' in stream.getvalue()
+
+
+def test_pip_multiplies_signed_decimal_factors():
+    program = ProgramModule.Program()
+    program.parameters = ["objvar"]
+    program.constraints = [[["objvar"], ["-1", "0.32"], ["=="]]]
+    stream = io.StringIO()
+    program.to_pip(stream)
+    assert "-0.32" in stream.getvalue()
+    assert "-10.32" not in stream.getvalue()
+
+
+def test_scip_progress_survives_log_cleanup(monkeypatch, tmp_path):
+    monkeypatch.setattr(ScipModule.tempfile, 'tempdir', str(tmp_path))
+    program = ProgramModule.Program()
+    program.parameters = ["objvar"]
+    program.constraints = [[["objvar"], ["-0.25"], ["=="]]]
+    with pytest.raises(RuntimeError, match="track_progress"):
+        program.plot()
+    program.run_scip(verbose=False, track_progress=True)
+    assert list(tmp_path.iterdir()) == []
+    program.track_result_scip()
+    for column in ("lb.prim", "lb.dual", "ub.prim", "ub.dual"):
+        assert program.res_scip[column].iloc[-1] == pytest.approx(0.25)
+    pytest.importorskip("plotnine")
+    from matplotlib import pyplot
+    figure = program.plot().draw()
+    pyplot.close(figure)
+
+
+def test_progress_aligns_duplicate_times_without_using_future_bounds():
+    program = ProgramModule.Program()
+    program._progress = [
+        [dict(time=0, dual=-2, primal=0), dict(time=0, dual=-1, primal=0)],
+        [dict(time=1, dual=2, primal=1), dict(time=2, dual=1, primal=1)],
+    ]
+    program.track_result_scip()
+    assert list(program.res_scip["seconds"]) == [1, 2]
+    assert list(program.res_scip["lb.dual"]) == [-1, -1]

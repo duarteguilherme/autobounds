@@ -329,3 +329,21 @@ def test_root_substitution_does_not_mutate_input_term():
     term = (2, ['Z0', 'Z0', 'X'])
     assert replace_first_nodes([('Z0', 0.5)], term) == (0.5, ['1', '1', 'X'])
     assert term == (2, ['Z0', 'Z0', 'X'])
+
+
+@pytest.mark.parametrize("estimand, expected", [("mean", 1.5), ("signed", -0.6)])
+def test_conditional_bounds_match_observed_stratum(estimand, expected):
+    problem = Bounder(DAG("X -> Y"), {"Y": 3})
+    problem.load_data(pd.DataFrame({
+        "X": [0, 0, 0, 1, 1, 1],
+        "Y": [0, 1, 2, 0, 1, 2],
+        "prob": [.3, .1, .1, .05, .15, .3],
+    }))
+    if estimand == "mean":
+        problem.set_estimand(problem.E("Y", cond="X=1"))
+    else:
+        problem.set_estimand(problem.p("Y=2", cond="X=1", sign=-1))
+    bounds = problem.write_program().run_scip(verbose=False, limits=(-2, 2))
+    for endpoint in bounds[:2]:
+        assert endpoint["primal"] == pytest.approx(expected)
+        assert endpoint["dual"] == pytest.approx(expected)
