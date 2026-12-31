@@ -56,6 +56,12 @@ result = program.run_scip(verbose=False)
 print(result[0]["dual"], result[1]["dual"])  # Approximately -0.3, 0.7.
 ```
 
+You can inspect constraints with `write_program()` before setting an estimand.
+To solve, call `set_ate()` or `set_estimand()` first, then generate a fresh
+program. Without observed data, the bounds reflect only the model assumptions.
+If SCIP reports "infeasible or unbounded", check both the consistency of the
+constraints and whether they bound the objective.
+
 SCIP is the supported numerical backend and requires `pyscipopt`.
 The historical Pyomo and Couenne backends are retired; their entry points now
 raise `NotImplementedError` directing callers to `run_scip()`. Numerical solver

@@ -131,8 +131,21 @@ def check_process_end_scip(p, filename, verbose = True):
         if verbose:
             print("Problem is infeasible. Returning without solutions")
         return 0
-    else:
-        raise RuntimeError(f"SCIP worker exited without a recognized final status in {filename}.")
+    for line in reversed(data):
+        if not line.lstrip().startswith("SCIP Status"):
+            continue
+        if "[infeasible or unbounded]" in line:
+            raise RuntimeError(
+                "SCIP reported infeasible or unbounded. Check that the constraints "
+                "are consistent and that they bound the objective."
+            )
+        if "[unbounded]" in line:
+            raise RuntimeError(
+                "SCIP reported an unbounded objective. Check the constraints "
+                "and variable bounds for the objective."
+            )
+        raise RuntimeError(f"Unexpected SCIP status: {line.strip()}")
+    raise RuntimeError(f"SCIP worker exited without a recognized final status in {filename}.")
 
 
 def parse_bounds_scip(p_lower, p_upper, filelower = None, fileupper = None, output = None, epsilon = -10, theta = 0.01, maxtime = None, verbose = True):

@@ -514,3 +514,39 @@ def test_progress_aligns_duplicate_times_without_using_future_bounds():
     program.track_result_scip()
     assert list(program.res_scip["seconds"]) == [1, 2]
     assert list(program.res_scip["lb.dual"]) == [-1, -1]
+
+
+@pytest.mark.parametrize("with_data", [False, True])
+def test_missing_estimand_rejected_before_scip_workers_start(monkeypatch, with_data):
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("Missing estimand reached SCIP")
+
+    monkeypatch.setattr(ScipModule.ScipBackend, "solve", unexpected_start)
+    problem = causalProblem(DAG("X -> Y"))
+    if with_data:
+        problem.load_data(pd.DataFrame({
+            "X": [0, 0, 1, 1], "Y": [0, 1, 0, 1], "prob": [.3, .2, .1, .4],
+        }))
+    problem.add_prob_constraints()
+    program = problem.write_program()
+    assert program.compile().constraints
+    for solve in (problem.solve, program.run_scip):
+        with pytest.raises(ValueError, match="set_estimand.*set_ate"):
+            solve()
+
+
+def test_no_data_with_valid_estimand_returns_full_ate_range():
+    problem = causalProblem(DAG("X -> Y"))
+    problem.set_ate("X", "Y")
+    bounds = problem.write_program().run_scip(verbose=False)
+    for endpoint, expected in zip(bounds[:2], (-1, 1)):
+        assert endpoint["primal"] == pytest.approx(expected)
+        assert endpoint["dual"] == pytest.approx(expected)
+
+
+def test_free_objective_reports_scip_status():
+    program = ProgramModule.Program()
+    program.parameters = ["objvar"]
+    program.constraints = []
+    with pytest.raises(RuntimeError, match="unbounded.*objective"):
+        program.run_scip(verbose=False)

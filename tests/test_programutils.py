@@ -259,3 +259,17 @@ def test_missing_dual_bounds_do_not_assume_an_ate_range(monkeypatch):
     assert waited  # A fictitious [-1, 1] interval would have stopped immediately.
     assert result[0]['dual'] == -float('inf')
     assert result[1]['dual'] == float('inf')
+
+
+@pytest.mark.parametrize("status, message", [
+    ("unbounded", "unbounded objective"),
+    ("infeasible or unbounded", "infeasible or unbounded"),
+    ("time limit reached", "time limit reached"),
+])
+def test_finished_worker_reports_actual_status(tmp_path, status, message):
+    worker = _FakeProcess()
+    worker.alive, worker.exitcode = False, 0
+    log = tmp_path / "status.log"
+    log.write_text(f"SCIP Status : problem is solved [{status}]\n")
+    with pytest.raises(RuntimeError, match=message):
+        pu.check_process_end_scip(worker, log, False)

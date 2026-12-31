@@ -3,6 +3,11 @@ from .ProgramUtils import (
     change_constraint_parameter_value, plot_bounds,
 )
 
+MISSING_ESTIMAND = (
+    "Estimand is not set. Call set_estimand() or set_ate() on the problem "
+    "before generating the program to solve."
+)
+
 
 class Program:
     """Polynomial constraints and an objective for SCIP or PIP export.
@@ -11,6 +16,7 @@ class Program:
     parameters have probability bounds [0, 1]; objvar carries the objective.
     """
     def __init__(self):
+        self._missing_estimand = False
         self._zero_variables = ()
         self.parameters = [ ]
         self.constraints = [ tuple() ]
@@ -144,6 +150,10 @@ class Program:
         self.last_result = None
         self._progress = self.res_scip = None
         self.scip_lower_filename = self.scip_upper_filename = None
+        if self._missing_estimand and not any(
+            "objvar" in term for row in self.constraints for term in row[:-1]
+        ):
+            raise ValueError(MISSING_ESTIMAND)
         backend = ScipBackend()
         model = self.compile(limits).without_tautologies()
         self.last_reduction = model.linearize() if linearize else None

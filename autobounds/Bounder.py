@@ -1,6 +1,6 @@
 from .complexity import DEFAULT_MAX_PARAMETERS
 from .Q import Query, Q, sub_list
-from .Program import Program
+from .Program import MISSING_ESTIMAND, Program
 from .DAG import DAG
 from .Parser import Parser
 import numpy as np
@@ -108,7 +108,7 @@ class Bounder:
         if maxtime is not None:
             self.maxtime = maxtime
         if self.estimand is None:
-            raise ValueError("Estimand is not set. Please set an estimand using set_estimand() method.")
+            raise ValueError(MISSING_ESTIMAND)
         point_output = self.write_program().run_scip(
             maxtime=maxtime,
             theta=theta,
@@ -194,9 +194,9 @@ class Bounder:
         self.set_estimand(query)
     
     def write_program(self):
-        """ It returns an object Program
-        """
+        """Build a program, allowing constraint inspection before setting an estimand."""
         program = Program()
+        program._missing_estimand = self.estimand is None
         self.check_constraints()
         program.parameters = [
                 x[1]

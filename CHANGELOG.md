@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject missing causal estimands before starting SCIP workers. Report
+  unbounded and ambiguous infeasible-or-unbounded statuses explicitly (#13).
 - Correct conditional signs and multivalued conditional means. Reject
   ambiguous conditional syntax with examples of supported queries.
 - Add `DAG.complexity()` and a configurable default limit of one million
