@@ -10,8 +10,7 @@ import pytest
 
 def test_concurrent_first_queries_do_not_share_mutable_results(monkeypatch):
     parser = Parser(DAG('X -> Y, U -> X, U -> Y', unob='U'))
-    expected = parser.parse('Y(X=1)=1&Y(X=0)=0')
-    parser._query_cache = {}
+    expected = parser._parse('Y(X=1)=1&Y(X=0)=0')
     parse = parser._parse
     barrier = Barrier(4)
 
@@ -32,8 +31,6 @@ def test_concurrent_first_queries_do_not_share_mutable_results(monkeypatch):
 def test_query_cache_isolated_between_graph_cardinalities():
     binary = Parser(DAG('X -> Y, U -> X, U -> Y', unob='U'), {'Y': 2})
     ternary = Parser(DAG('X -> Y, U -> X, U -> Y', unob='U'), {'Y': 3})
-    for parser in (binary, ternary):
-        parser._query_cache = {}
     expected_binary = binary._parse('Y(X=1)=1')
     expected_ternary = ternary._parse('Y(X=1)=1')
     assert len(expected_binary) == 4
@@ -45,7 +42,6 @@ def test_query_cache_isolated_between_graph_cardinalities():
 
 def test_contradictory_query_is_cached_as_empty_result(monkeypatch):
     parser = Parser(DAG('X -> Y'))
-    parser._query_cache = {}
     assert parser.parse('Y=0&Y=1') == []
     monkeypatch.setattr(parser, '_parse',
                         lambda *args, **kwargs: pytest.fail('Empty cache entry was ignored'))
@@ -54,7 +50,6 @@ def test_contradictory_query_is_cached_as_empty_result(monkeypatch):
 
 def test_replay_query_cache_returns_independent_results(monkeypatch):
     parser = Parser(DAG('X -> Y, U -> X, U -> Y', unob='U'))
-    parser._query_cache = {}
     original = parser._parse
     calls = []
 
@@ -95,7 +90,7 @@ def test_indexed_queries_match_response_scans(monkeypatch, structure, latent, ca
     with monkeypatch.context() as patch:
         patch.setattr(parser, '_get_c_component',
                       lambda functions: get_c_component(functions, parser.c_parameters))
-        scanned = [parser.parse(event) for event in events]
+        scanned = [parser._parse(event) for event in events]
     assert indexed == scanned
     assert parser._response_index == original_index
     copied = deepcopy(parser)
@@ -256,3 +251,38 @@ def test_parse_cond():
     assert compare_lists(py0_d1._event,  [(1, ['D1.Y00']), (1, ['D1.Y10'])])
     assert compare_lists(py0_d1._cond,  [(1, ['D1.Y00']), (1, ['D1.Y01']), (1, ['D1.Y10']), (1, ['D1.Y11'])])
 
+
+def test_default_cache_limits_count_and_terms(monkeypatch):
+    import importlib
+
+    module = importlib.import_module("autobounds.Parser")
+    parser = Parser(DAG("X -> Y"))
+    monkeypatch.setattr(module, "_MAX_CACHED_QUERIES", 2)
+    monkeypatch.setattr(module, "_MAX_CACHED_TERMS", 3)
+    parser.parse("X=0")
+    parser.parse("X=1")
+    parser.parse("X=0")
+    parser.parse("Y(X=0)=1")
+    assert list(parser._query_cache) == ["X=0", "Y(X=0)=1"]
+    parser.parse("Y(X=1)=1")
+    assert list(parser._query_cache) == ["Y(X=1)=1"]
+    # Oversized events are evaluated without displacing the previous entry.
+    assert parser.parse("Y=1") == parser._parse("Y=1")
+    assert list(parser._query_cache) == ["Y(X=1)=1"]
+
+
+def test_cached_event_respects_later_assumptions_and_data():
+    import pandas as pd
+    from autobounds import Bounder
+
+    problem = Bounder(DAG("X -> Y"))
+    event = "Y(X=1)=1"
+    original = problem.p(event)
+    problem.set_p_to_zero(["Y01"])
+    problem.load_data(pd.DataFrame({"X": [0, 1], "prob": [.25, .75]}))
+    assert problem.p(event) == original
+    problem.set_estimand(problem.p(event))
+    model = problem.compile()
+    assert "Y01" in model.eliminated_values
+    assert all("Y01" not in term.variables for c in model.constraints
+               for term in c.expression.terms)

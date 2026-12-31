@@ -41,11 +41,20 @@ def order_internal_lists(lst):
 def clean_list(lst):
     """Cleans the list by removing zero scalars, combining duplicates, 
     ordering internal lists alphabetically, and handling '1'."""
-    lst = [(scalar, remove_one(terms)) for scalar, terms in lst]
-    lst = order_internal_lists(lst)  # Order internal lists alphabetically
-    lst = remove_duplicates(lst)  # Combine duplicate terms
-    lst = remove_zero_scalars(lst)  # Remove terms with zero scalars
-    return lst
+    # Accumulate in insertion order without materializing intermediate lists.
+    totals = {}
+    for scalar, terms in lst:
+        if (isinstance(terms, (list, tuple)) and len(terms) == 1
+                and isinstance(terms[0], str)):
+            key = (terms[0],)
+        else:
+            key = tuple(sorted(remove_one(terms)))
+        if key in totals:
+            totals[key] += scalar
+        else:
+            totals[key] = scalar
+    return [(scalar, list(key)) for key, scalar in totals.items() if scalar != 0]
+
 
 def add_list(lst, addlst):
     """Adds addlst to lst based on the algebraic structure."""
@@ -220,7 +229,7 @@ class Q():
         q2 = ensure_q_instance(q2)
         if self._cond is None:
             if q2._cond is None:
-                return Q(add_list(self._event, q2._event))
+                return Q(self._event + q2._event)
             else:
                 return Q(add_list(mul_list(self._event, q2._cond), q2._event),
                          cond = q2._cond)
@@ -241,7 +250,7 @@ class Q():
         q2 = ensure_q_instance(q2)
         if self._cond is None:
             if q2._cond is None:
-                return Q(sub_list(self._event, q2._event))
+                return Q(self._event + [(-c, terms) for c, terms in q2._event])
             else:
                 return Q(sub_list(mul_list(self._event, q2._cond), q2._event),
                             cond = q2._cond)

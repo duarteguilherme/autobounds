@@ -99,7 +99,8 @@ def automatic_rows(problem, data):
         masses = [Fraction(0)] * sizes[node]
         for key, mass in table.items():
             masses[key[j]] += mass
-        roots.extend(zip(problem.canModel.iso_params[node], masses))
+        roots.extend((problem._root_name(node, i), mass)
+                     for i, mass in enumerate(masses))
     return rows, roots
 
 
@@ -137,7 +138,11 @@ def _block_rows(problem, plan, table):
             raise ValueError("Expected a single response block for this split")
         return frozenset(term[0] for term in terms)
 
-    initial = [(frozenset(group), Fraction(1)) for group in problem.Parser.c_parameters]
+    marginal = getattr(problem, "response_formulation", "full") == "marginal"
+    if marginal:
+        initial = [((), Fraction(1)) for _ in problem.canModel.c_comp]
+    else:
+        initial = [(frozenset(group), Fraction(1)) for group in problem.Parser.c_parameters]
     rows = {}
 
     def visit(prefix, blocks):
@@ -151,12 +156,24 @@ def _block_rows(problem, plan, table):
         for value in range(sizes[node]):
             key = prefix + (value,)
             last = value == sizes[node]-1
-            subset = remaining if last else support & answers(node, world, value)
+            if marginal:
+                # Retain the block history as events, including the inputs
+                # fixed by earlier splits. The parser joins shared responses.
+                target = f"{node}({world})" if world else node
+                subset = support + (f"{target}={value}",)
+            else:
+                subset = remaining if last else support & answers(node, world, value)
             child_mass = mass * weights[key] / weights[prefix]
             if not last:
                 # Preserve conflicting equalities for the feasibility check.
-                rows[subset, child_mass] = None
-                remaining = remaining - subset
+                if marginal:
+                    terms = problem.Parser.parse('&'.join(subset))
+                    if any(len(term) != 1 for term in terms):
+                        raise ValueError("Expected a single response block")
+                    rows[frozenset(term[0] for term in terms), child_mass] = None
+                else:
+                    rows[subset, child_mass] = None
+                    remaining = remaining - subset
             if child_mass:
                 child = blocks.copy()
                 child[block] = (subset, child_mass)

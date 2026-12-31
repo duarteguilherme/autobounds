@@ -89,7 +89,7 @@ code, `Bounder` can replace `causalProblem` in this example.
 
 ### Before building a large model
 
-Use `dag.complexity(number_values)` before constructing a numerical problem.
+Use `dag.complexity(number_values)` to inspect the size of the full model.
 It counts response functions without listing them. For example,
 
 ```python
@@ -107,11 +107,58 @@ K**R response functions. Counts multiply within a latent component and add
 across components. These counts precede simplification. They do not predict
 solver runtime or peak memory.
 
-`Bounder`, `causalProblem`, and `Parser` stop before enumeration above
+The full enumerator (including standalone `Parser`) stops above
 1,000,000 total parameters by default. Pass a positive integer as
 `max_parameters` to change that budget. Setting `max_parameters=None` removes
 the budget and can exhaust memory. Extremely large exponents are rejected
 even during counting to avoid allocating enormous integers.
+
+### Reducing response tables for general queries
+
+Both `Bounder` and `causalProblem` default to `response_formulation="auto"`.
+Before allocating response types, AutoBounds selects full enumeration for
+models with at most 4,096 response parameters and at most ten levels per
+variable. Larger models use compatible marginal tables when supported.
+The cutoff is a size heuristic. Actual costs also depend on the query.
+The separate `load_data(formulation="auto")` default works with either choice.
+
+Use the same syntax for data, assumptions and objectives. For example,
+this compares two responses of a binary outcome with a 40-level parent.
+
+```python
+from autobounds import Bounder, DAG
+
+problem = Bounder(DAG("A -> Y"), {"A": 40})
+assert problem.response_formulation == "marginal"
+problem.add_assumption(problem.p("Y(A=3)=1"), "==", 0.4)
+problem.add_assumption(problem.p("Y(A=27)=1"), "==", 0.7)
+problem.set_estimand(problem.p("Y(A=3)=0 & Y(A=27)=1"))
+bounds = problem.solve()  # [0.3, 0.6]
+```
+
+Each event evaluates selected entries of deterministic response functions.
+At compilation, the solver groups entries that occur together within a
+district. A tree decomposition adds entries where needed to cover cycles.
+Each table is normalized and neighboring tables agree on their entire
+overlap. These tables can always be extended to a joint distribution by
+sampling along the tree conditional on the shared entries. Zero-mass
+overlaps need no conditioning. Unused responses can be assigned arbitrarily.
+Products across independent districts remain in the program.
+
+- `problem.response_formulation` reports the selected mode. If a district
+  contains two nodes with disjoint latent parents, the compiler keeps the
+  full model to preserve its response independence constraints.
+- Pass `response_formulation="full"` for named strata, `is_active` or full
+  response witnesses. Pass `response_formulation="marginal"` to request
+  the reduction even on small supported graphs. In marginal mode express
+  exclusions with `set_p_to_zero(problem.p(...))`. Solver witnesses then
+  describe marginal tables.
+- In marginal mode the parameter budget applies to table cells and
+  referenced event probabilities at compilation. Dense queries can still
+  require exponential space. Enumerating missing ancestors can also be
+  expensive before the table budget is checked.
+- See [the mediation example](examples/five_level_mediation.py) for a
+  cross-world query with observational data.
 
 ### Automatic selection of data equations
 

@@ -5,6 +5,13 @@ import numpy as np
 from itertools import product
 from functools import reduce
 from copy import deepcopy
+from threading import Lock
+
+
+# Keep locks outside parser state so deepcopy and worker serialization still work.
+_CACHE_LOCK = Lock()
+_MAX_CACHED_QUERIES = 128
+_MAX_CACHED_TERMS = 65536
 
 
 
@@ -78,23 +85,45 @@ def add2dict(dict2):
     return func_dict
 
 def intersect_expr(expr1, expr2, c_parameters):
-    """
-    For each element of each expression, 
-    they have to be compared according to the c_components they are
-    Example: [('Z1', 'X00.Y0100'), ('Z1', 'X00.Y1100')] and 
-    [('W01.K1000', 'Z1'), ('W01.K1001', 'Z0').
-    Output must be 
-    """
-    c_expr1 = [ [ list(set(c).intersection(set(k))) for c in c_parameters ] for k in expr1 ]
-    c_expr2 = [ [ list(set(c).intersection(set(k))) for c in c_parameters ] for k in expr2 ]
-    c_expr1 = [ tuple([ x[0] if len(x) != 0 else '' for x in c ])  for c in c_expr1 ] 
-    c_expr2 = [ tuple([ x[0] if len(x) != 0 else '' for x in c ])  for c in c_expr2 ] 
-    #res = list(set(c_expr1).intersection(set(c_expr2)))
-    res = [ intersect_tuple_parameters(i,j) for i in c_expr1 for j in c_expr2 ]
-    res = [ x for x in list(set(res)) if x ] 
-    #res = [ tuple([ x for x in c if x != '' ]) for c in res ]
-    return res 
+    """Join worlds on the response types of their shared districts.
 
+    Each term specifies at most one type per district. An omitted district
+    is unrestricted, so only types present on both sides must match.
+    Group by the districts present to handle terms with different supports.
+    """
+    if not expr1 or not expr2:
+        return []
+    owner = {name: i for i, group in enumerate(c_parameters) for name in group}
+
+    def group_terms(terms):
+        groups = {}
+        for term in terms:
+            slots = [''] * len(c_parameters)
+            for name in term:
+                if name:
+                    slots[owner[name]] = name
+            present = frozenset(i for i, name in enumerate(slots) if name)
+            groups.setdefault(present, set()).add(tuple(slots))
+        return groups
+
+    left, right = group_terms(expr1), group_terms(expr2)
+    result = set()
+    for a, first in left.items():
+        for b, second in right.items():
+            if a == b:
+                result.update(first.intersection(second))
+                continue
+            shared = tuple(sorted(a & b))
+            small, large = (first, second) if len(first) <= len(second) else (second, first)
+            index = {}
+            for term in small:
+                key = tuple(term[i] for i in shared)
+                index.setdefault(key, []).append(term)
+            for term in large:
+                key = tuple(term[i] for i in shared)
+                for match in index.get(key, ()):
+                    result.add(tuple(x or y for x, y in zip(term, match)))
+    return list(result)
 
 
 def get_c_component(func, c_parameters):
@@ -187,7 +216,7 @@ class Parser():
             component_id = component_of[parameter.split('.')[0]]
             self.c_parameters[component_id].append(parameter)
         self._response_index = self._index_response_types()
-        self._query_cache = None
+        self._query_cache = {}
         # c-parameters are list of the parameters of the canonical model
         # they are separated according to c-components
         # e.g., [ ['X0', 'X1'], ['Z0','Z1']] if {Z} and {X} are different c-components
@@ -445,19 +474,31 @@ class Parser():
 
 
     def parse(self, expr, complete=False):
-        """Translate a query, optionally reusing immutable replay-cache entries.
+        """Reuse immutable terms for this parser's fixed graph and cardinalities.
 
-        Replay owns a fixed graph and cardinalities. Its optional cache stores
-        tuples of response terms, never probabilities or mutable Q expressions.
-        Complete factored queries retain their existing uncached behavior.
+        Cache only structural translations. Callers get fresh lists, and
+        complete factored queries retain their existing uncached behavior.
         """
-        if self._query_cache is None or complete:
+        cache = self._query_cache
+        if cache is None or complete:
             return self._parse(expr, complete)
-        cached = self._query_cache.get(expr)
-        if cached is None:
-            cached = tuple(self._parse(expr))
-            self._query_cache[expr] = cached
-        return list(cached)
+        with _CACHE_LOCK:
+            cached = cache.pop(expr, None)
+            if cached is not None:
+                cache[expr] = cached  # most recently used
+        if cached is not None:
+            return list(cached)
+
+        # Translate outside the lock, including during concurrent replay.
+        terms = self._parse(expr)
+        if len(terms) <= _MAX_CACHED_TERMS:
+            entry = tuple(terms)
+            with _CACHE_LOCK:
+                cache[expr] = entry
+                size = sum(map(len, cache.values()))
+                while len(cache) > _MAX_CACHED_QUERIES or size > _MAX_CACHED_TERMS:
+                    size -= len(cache.pop(next(iter(cache))))
+        return terms
 
     def _parse(self, expr, complete=False):
         """

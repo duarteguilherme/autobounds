@@ -3,6 +3,34 @@ from math import prod
 from operator import index
 
 DEFAULT_MAX_PARAMETERS = 1_000_000
+AUTO_FULL_LIMIT = 4096
+
+
+def prefer_marginals(dag, number_values):
+    """Estimate full enumeration before the query is available.
+
+    Stop as soon as the total crosses the heuristic threshold. In particular,
+    never construct an enormous power just to compare it with the cutoff.
+    Full response names also assume single-digit categorical values.
+    """
+    sizes = {v: index(number_values.get(v, 2)) for v in dag.V}
+    for node, size in sizes.items():
+        if size < 2:
+            raise ValueError(f"{node} requires at least two values")
+    if any(size > 10 for size in sizes.values()):
+        return True
+    total = 0
+    for group in dag.find_c_components():
+        count = 1
+        for v in group:
+            rows = prod(sizes[p] for p in dag.find_parents_no_u(v))
+            if rows >= AUTO_FULL_LIMIT.bit_length():
+                return True
+            count *= sizes[v] ** rows
+            if count + total > AUTO_FULL_LIMIT:
+                return True
+        total += count
+    return False
 
 
 def model_complexity(dag, number_values=None):

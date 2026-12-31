@@ -30,7 +30,11 @@ def test_joint_component_budget_checked_before_any_enumeration(monkeypatch):
     monkeypatch.setattr(module, "get_range_number_system",
                         lambda *_: pytest.fail("enumerated before budget check"))
     with pytest.raises(ValueError, match="V19, V7"):
-        causalProblem(dag, values)
+        causalProblem(dag, values, response_formulation="full")
+    problem = causalProblem(dag, values).get_bounder("default")
+    assert problem.response_formulation == "marginal"
+    problem.set_estimand(problem.p("V19(V9=0,V12=0,V16=0)=1"))
+    assert len(problem.compile().variables) < 10
 
 
 @pytest.mark.parametrize("constructor", [Parser, Bounder, causalProblem])

@@ -1,4 +1,4 @@
-from .complexity import DEFAULT_MAX_PARAMETERS
+from .complexity import DEFAULT_MAX_PARAMETERS, prefer_marginals
 from .Q import Query, Q, sub_list
 from .Program import MISSING_ESTIMAND, Program
 from .DAG import DAG
@@ -26,8 +26,12 @@ from .data_utils import (
 )
 
 class Bounder:
-    def __init__(self, dag, number_values=None, *, max_parameters=DEFAULT_MAX_PARAMETERS):
+    def __init__(self, dag, number_values=None, *, max_parameters=DEFAULT_MAX_PARAMETERS,
+                 response_formulation="auto"):
         """
+        Auto uses compatible response marginals for large supported models.
+        Set response_formulation="full" to access named response strata.
+
         Causal problem has to have three elements: 
             a) canonicalModel: a canonical model;
             b) estimand to be optimized over;
@@ -39,7 +43,22 @@ class Bounder:
         """
         number_values = dict(number_values or {})
         self.dag = dag
-        self.Parser = Parser(dag, number_values, max_parameters=max_parameters)
+        if response_formulation not in ("auto", "full", "marginal"):
+            raise ValueError("response_formulation must be 'auto', 'full' or 'marginal'")
+        if response_formulation == "auto":
+            response_formulation = (
+                "marginal" if prefer_marginals(dag, number_values) else "full"
+            )
+        if response_formulation == "marginal":
+            from .marginal import MarginalParser, supports_marginals
+            if not supports_marginals(dag):
+                response_formulation = "full"
+        self.response_formulation = response_formulation
+        if response_formulation == "marginal":
+            self.Parser = MarginalParser(dag, number_values, max_parameters)
+            self._independence_templates = ()
+        else:
+            self.Parser = Parser(dag, number_values, max_parameters=max_parameters)
         self.canModel = self.Parser.canModel
         self.add_indep_constraints()
         self.number_values = { }
@@ -57,6 +76,12 @@ class Bounder:
         self.zero_parameters = set()
         self.safe_min = 0.0001 # This is a safe minimum to avoid division by zero
         self.maxtime, self.theta = None, 0.01  # There is no maximum time a program will be running
+
+    def _root_name(self, node, value):
+        """Match known root probabilities to the selected response encoding."""
+        if self.response_formulation == "marginal":
+            return self.Parser.root_name(node, value)
+        return node + str(value)
 
     def _copy_for_replay(self):
         """Copy sample-dependent state while sharing read-only model structure.
@@ -220,6 +245,8 @@ class Bounder:
         from .response_independence import append_independences
         append_independences(program, self._independence_templates,
                              self.zero_parameters, project=self._rectangular_data)
+        if self.response_formulation == "marginal":
+            self.Parser.append_tables(program)
         program.optimize_remove_numeric_lines()
         return program
         
@@ -247,6 +274,9 @@ class Bounder:
         # unconf_nodes is definitely important, because it 
         # handles the simplification everytime the first ancestrals
         # are not confounded (they are divided)
+        if self.response_formulation == "marginal":
+            # Each response table is normalized when its scope is known.
+            return
         unconf_nodes = {x[0] for x in self.unconf_first_nodes}
         not_0_parameters = {x[1] for x in self.parameters
                             if x[1] not in self.zero_parameters}
@@ -441,6 +471,9 @@ class Bounder:
             raise TypeError('Expected a Q expression or a list of stratum names')
         declared = {name for _, name in self.parameters}
         unknown = set(parameter_list) - declared
+        if unknown and self.response_formulation == "marginal":
+            raise ValueError('Named strata require response_formulation="full". '
+                             'Alternatively, pass a probability event to set_p_to_zero.')
         if unknown:
             raise ValueError(f'Unknown strata: {sorted(unknown)}')
         for name in dict.fromkeys(parameter_list):

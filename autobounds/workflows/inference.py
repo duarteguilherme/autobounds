@@ -126,6 +126,7 @@ class InferenceWorkflow:
                 deepcopy(context._default_bounder.dag),
                 deepcopy(context._default_bounder.number_values),
                 max_parameters=context._max_parameters,
+                response_formulation=context._response_formulation,
             )
             for step in context._operation_log:
                 method = step["method"]

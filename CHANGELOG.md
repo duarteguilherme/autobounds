@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Default `Bounder` and `causalProblem` to `response_formulation="auto"`.
+  Use marginal tables above 4,096 response parameters or ten levels per
+  variable where supported. Use `"full"` to access named strata.
+  Compile ordinary queries, data and assumptions into
+  compatible response tables using a tree decomposition. Retain full
+  enumeration for graphs with within-district independence constraints.
+
+- Match shared response types directly across counterfactual worlds.
+  Reuse frequently parsed events in a bounded per-parser cache.
+  Add a five-level mediation example and verify its natural direct effect
+  against explicit response types and sharp bounds.
+
 - Default numerical `load_data` to `formulation="auto"`. Use linear block
   equations on complete rectangular summaries, retaining root substitution
   and structural independence restrictions. Select `"joint"` for legacy

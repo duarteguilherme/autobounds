@@ -20,6 +20,39 @@ for exact reference calculations and SCIP checks of adjustment, front-door
 and napkin effects. Run `python -m examples.benchmark_formulations` for
 a paired comparison of automatic selection and explicit joint equations. See the [method and its limits](../docs/rectangular.md).
 
+## Mediation with five mediator levels
+
+Run `python -m examples.five_level_mediation` for a binary randomized
+treatment X, a five-level mediator M and a binary outcome Y. M and Y have a
+shared latent cause. By default `Bounder` selects marginal response tables
+and `load_data` selects rectangular data equations. The example builds
+the effect from ordinary probability queries. Run with `--levels 20` for a larger problem or
+`--compare-full` at five levels to compare both formulations in SCIP.
+
+The query sums `M(X=0)=m&Y(X=1,M=m)=1` over the five mediator values and
+subtracts the control risk. In full mode the parser matches shared response types
+across worlds. Of the 25,600 joint response types, 5,120 satisfy the mediator condition,
+12,800 satisfy the outcome condition and 2,560 satisfy both for each m.
+There is no need to compare every possible pair.
+
+Repeated calls to `problem.p(...)` reuse structural translations on the
+same parser. The cache holds up to 128 expressions and 65,536 terms in
+total. Larger queries still run without being stored. Each call returns
+an independent query object. Data, assumptions, solver results and
+feasibility checks stay outside this cache. Create a new problem if the
+graph or variable cardinalities change.
+
+The synthetic data have uniform mediator distributions in both arms and
+control risk 1/4. The bounds are [−1/4, 3/4]. To see why both endpoints
+are attainable, set M(1) equal to M(0) plus one modulo five. This preserves
+the two observed mediator distributions. The response Y(1,M(0)) can then
+be set to either constant without changing the observed Y(1,M(1)).
+
+Check `graph.complexity({"M": 5})` before constructing the problem. The
+full example has 25,602 parameters. Adding a binary parent of Y increases the
+count to 26,214,404, above the default enumeration limit. The marginal compiler
+checks its budget when it builds the response tables for the declared events.
+
 ## Other inference and symbolic examples
 
 This folder keeps the current coverage and CI comparison scripts. Install the

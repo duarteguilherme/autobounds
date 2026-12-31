@@ -53,7 +53,7 @@ class Polynomial:
 
     @classmethod
     def from_tokens(cls, terms, variables):
-        names = set(variables)
+        names = variables if isinstance(variables, (set, frozenset)) else set(variables)
         result = []
         for factors in terms:
             coefficient = Fraction(1)
@@ -190,7 +190,8 @@ class MathematicalModel:
     def from_legacy(cls, parameters, constraints, limits=(None, None)):
         variables = tuple(Variable(name, *limits) if name == 'objvar' else Variable(name)
                           for name in parameters)
-        rows = tuple(Constraint(Polynomial.from_tokens(row[:-1], parameters), row[-1][0])
+        names = set(parameters)
+        rows = tuple(Constraint(Polynomial.from_tokens(row[:-1], names), row[-1][0])
                      for row in constraints if row)
         objective = Polynomial((Term(1, ('objvar',)),)) if 'objvar' in parameters else Polynomial()
         return cls(variables, rows, objective)

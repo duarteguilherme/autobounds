@@ -84,7 +84,7 @@ class causalProblem:
 
     _INTERNAL_ATTRS = {
         "_continuous_workflow", "_inference_workflow", "_replay_workflow",
-        "_default_bounder", "_max_parameters",
+        "_default_bounder", "_max_parameters", "_response_formulation",
         "_bounders",
         "_bounder_order",
         "_proxy_warned",
@@ -116,6 +116,7 @@ class causalProblem:
         continuous_method = "midpoint",
         *,
         max_parameters=DEFAULT_MAX_PARAMETERS,
+        response_formulation="auto",
     ):
         from .Bounder import Bounder
         if continuous_method == "conservative_binarized":
@@ -131,7 +132,9 @@ class causalProblem:
             continuous_outcome_name = None
             continuous_outcome_flag = bool(continuous_outcome)
         self._max_parameters = max_parameters
-        default = Bounder(dag, number_values, max_parameters=max_parameters)
+        self._response_formulation = response_formulation
+        default = Bounder(dag, number_values, max_parameters=max_parameters,
+                          response_formulation=response_formulation)
         object.__setattr__(self, "_default_bounder", default)
         object.__setattr__(self, "_bounders", {})
         object.__setattr__(self, "_bounder_order", [])
@@ -159,7 +162,8 @@ class causalProblem:
 
     def _new_child_problem(self, dag, number_values):
         """Construct component problems without imposing subclass constructors."""
-        return causalProblem(dag, number_values, max_parameters=self._max_parameters)
+        return causalProblem(dag, number_values, max_parameters=self._max_parameters,
+                             response_formulation=self._response_formulation)
 
     def _freeze_tabular(self, obj):
         return self._replay_workflow._freeze_tabular(obj)
@@ -468,7 +472,8 @@ class causalProblem:
             dag = deepcopy(self._default_bounder.dag)
         if number_values is None:
             number_values = deepcopy(self._default_bounder.number_values)
-        bounder = Bounder(dag, number_values, max_parameters=self._max_parameters)
+        bounder = Bounder(dag, number_values, max_parameters=self._max_parameters,
+                          response_formulation=self._response_formulation)
         self.add_bounder(bounder, name = name)
         return bounder
 

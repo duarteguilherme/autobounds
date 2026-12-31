@@ -164,7 +164,7 @@ def simplify_first_nodes(problem, dag, datam, cond):
             if len(dag.find_u_linked(k)) == 1 and k in complete_data ]
     # Need to check if data is complete
     for k in first_nodes:
-        problem.unconf_first_nodes += [ (k + str(i),
+        problem.unconf_first_nodes += [ (problem._root_name(k, i),
             datam.groupby(k).sum().loc[i]['prob'] )
                 for i in datam.groupby(k).sum().index ]
     # These are known root probabilities, not assumptions that they are zero.

@@ -110,7 +110,8 @@ def test_rectangular_check_precedes_enumeration():
     assert dag.is_rectangular(dag.V)
     assert not dag.is_rectangular(["Y"])
     with pytest.raises(ValueError, match="max_parameters"):
-        Bounder(dag)
+        Bounder(dag, response_formulation="full")
+    assert Bounder(dag).response_formulation == "marginal"
 
 
 def test_rejected_reports_leave_declarations_intact():

@@ -89,6 +89,7 @@ class Program:
         """Remove exact constant tautologies without rescaling contradictions."""
         from .model import Constraint, Polynomial
         constraints = []
+        names = set(self.parameters)
         for row in self.constraints:
             if not row:
                 continue
@@ -96,7 +97,7 @@ class Program:
             if relation not in ('==', '<=', '>='):
                 raise ValueError(f'Unsupported constraint relation: {relation}')
             try:
-                expression = Polynomial.from_tokens(row[:-1], self.parameters)
+                expression = Polynomial.from_tokens(row[:-1], names)
             except (ValueError, ZeroDivisionError):
                 # Legacy callers may declare parameter names after their rows.
                 constraints.append(row)
