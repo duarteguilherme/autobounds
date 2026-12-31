@@ -13,6 +13,13 @@ Run this command from the repository root after installing the package. See the
 [paper example guide](../docs/paper_examples.md) for graphs, assumptions,
 expected bounds, input provenance, and interpretation of unfinished solves.
 
+## Rectangular data constraints
+
+Run `python examples/rectangular_identification.py` from the repository root
+for exact reference calculations and SCIP checks of adjustment, front-door
+and napkin effects. Run `python -m examples.benchmark_formulations` for
+a paired comparison of automatic selection and explicit joint equations. See the [method and its limits](../docs/rectangular.md).
+
 ## Other inference and symbolic examples
 
 This folder keeps the current coverage and CI comparison scripts. Install the

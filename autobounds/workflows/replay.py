@@ -1,5 +1,6 @@
 """ReplayWorkflow: algorithms operating on an explicit owning problem."""
 import inspect
+from os import PathLike
 from copy import deepcopy
 import numpy as np
 import pandas as pd
@@ -16,7 +17,7 @@ class ReplayWorkflow:
             return None
         if isinstance(obj, pd.DataFrame):
             return obj.copy(deep=True)
-        if isinstance(obj, str):
+        if isinstance(obj, (str, PathLike)):
             return pd.read_csv(obj)
         if hasattr(obj, "read"):
             pos = None

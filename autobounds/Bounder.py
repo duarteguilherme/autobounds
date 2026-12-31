@@ -49,6 +49,8 @@ class Bounder:
         # self.parameters is exactly the same as self.canModel.parameters
         # the difference is self.parameters will keep track if parameters will not be used
         # this will be used to remove parameters that are not used in the final polynomial program
+        self._rectangular_data = False
+        self.last_formulation = None
         self.estimand = None
         self.constraints = [ ]
         self.unconf_first_nodes = [ ]
@@ -217,7 +219,7 @@ class Bounder:
         )
         from .response_independence import append_independences
         append_independences(program, self._independence_templates,
-                             self.zero_parameters)
+                             self.zero_parameters, project=self._rectangular_data)
         program.optimize_remove_numeric_lines()
         return program
         
@@ -254,9 +256,13 @@ class Bounder:
                         for x in c
                 if x in not_0_parameters 
                 and x not in unconf_nodes ] 
-            if len(prob_constraints) > 0:
+            # Excluding a whole district is a contradiction, unless its
+            # probabilities have been substituted as observed roots.
+            if prob_constraints or not unconf_nodes.intersection(c):
                 prob_constraints += [ (-1.0, ['1'])]
-                self.add_constraint(Q(prob_constraints))
+                if (not self._rectangular_data or
+                        prob_constraints + [(1, ['=='])] not in self.constraints):
+                    self.add_constraint(Q(prob_constraints))
     
     def load_data_gaussian(self, data, N = 0, alpha = 0.05, cond = [ ], optimize = True, data_name = 'qp'):
         """ It accepts a file 
@@ -331,25 +337,27 @@ class Bounder:
                                 Query(float(row['prob']))
                                 )
     
-    def load_data(self, summary = None, raw = None, cond = [ ], do = [ ] ,optimize = True, covariates = None):
-        """ It accepts a file 
-        file must be csv. Columns will be added if they match parameters...
-        Column prob must indicate probability.
-        For example,
-        >    X,Y,prob,
-        >    1,0,0.25,
-        >    0,1,0.25,
-        >    1,1,0.25,
-        >    0,0,0.25
-        Conditioned columns must be added as a list , for instance, cond = ['M','C']
-        -------------------------------------------------------------------
-        Method: 
-        1) For each row of data, data is parsed and added as a constraint to the problem.
-        2) If conditioned data is present, arrangement for that are prepared
-        Extra: 
-        This method also implements one simplifier (first nodes simplifier).
-        If data regarding first nodes is complete, then numeric values are added directly.
+    def load_data(self, summary=None, raw=None, cond=[], do=[], optimize=True,
+                  covariates=None, *, formulation="auto"):
+        """Load probability constraints from a DataFrame or CSV.
+
+        Auto uses linear block equations for eligible complete observational
+        summaries. Other inputs, including optimize=False, use joint equations.
+        Inspect last_formulation for the most recently loaded table.
+
+        The joint formulation accepts a summary with a prob column or raw
+        records. Use cond for conditional tables and do for interventions.
+        With optimize=True it substitutes eligible root probabilities.
+
+        The rectangular formulation takes a complete observational summary
+        with explicit zero cells. It replaces products by linear block sums
+        and includes normalization, independently of optimize. Assumptions
+        and within-district independences still apply.
         """
+        if formulation not in ("auto", "joint", "rectangular"):
+            raise ValueError("formulation must be 'auto', 'joint' or 'rectangular'")
+        if formulation == "rectangular" and (len(cond) or len(do) or raw is not None):
+            raise ValueError("Use a joint summary table without raw, cond or do")
         if covariates is not None:
             raise ValueError("covariates are handled by causalProblem.read_data(), not Bounder.load_data().")
         if summary is not None:
@@ -362,12 +370,32 @@ class Bounder:
                 datam = get_summary_from_raw(datam) 
             else:
                 raise Exception("Data was not introduced!")
+        rows = None
+        roots = []
+        if formulation == "rectangular":
+            from .rectangular import rectangular_rows
+            rows = rectangular_rows(self, datam)
+        elif (formulation == "auto" and optimize and raw is None
+              and not len(cond) and not len(do)):
+            from .rectangular import automatic_rows
+            rows, roots = automatic_rows(self, datam)
+        if rows is not None:
+            self.datam = datam.copy(deep=True)
+            self.data_cond = []
+            self._rectangular_data = True
+            self.unconf_first_nodes.extend(roots)
+            self.zero_parameters.update(name for name, _ in roots)
+            self.constraints.extend(rows)
+            self.add_prob_constraints()
+            self.last_formulation = "rectangular"
+            return
         self.datam = datam.copy(deep=True)
         self.data_cond = list(cond)
         if len(do) >= 1:
             if len(cond) >= 1:
                 raise Exception('Data with cond and do at the same are not implemented yet')
             self.load_data_do(datam, do = do, optimize = True)
+            self.last_formulation = "joint"
             return None
         cond_data = datam[cond] if len(cond) > 0 else [ ]
         columns = [ x for x in datam.columns if x in list(self.dag.V) ]  + ['prob']
@@ -391,8 +419,14 @@ class Bounder:
                                             self, 
                                             cond_data, 
                                             i))
-        if optimize:
+        # Observing each root level is insufficient for substituting its
+        # marginal when some joint cells are unreported. Keep the equations
+        # and simplex in that case, including for inconsistent totals.
+        masses = grouped_data["prob"]
+        if (optimize and not len(cond) and (masses >= 0).all()
+                and abs(masses.sum() - 1) <= 1e-12):
             simplify_first_nodes(self, self.dag, datam, cond)
+        self.last_formulation = "joint"
     
     def set_p_to_zero(self, parameter_list):
         """Declare an impossible event or explicitly zero named strata.

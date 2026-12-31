@@ -45,6 +45,16 @@ class DAG:
                 self.set_u(i.strip())
         self.get_top_order()
 
+    def is_rectangular(self, variables):
+        """Check a projection onto observed variables without enumerating types."""
+        from .rectangular import report_plan
+        from .exceptions import UnsupportedModelError
+        try:
+            report_plan(self, variables)
+        except UnsupportedModelError:
+            return False
+        return True
+
     def complexity(self, number_values=None):
         """Count response functions and joint parameters without enumeration.
 

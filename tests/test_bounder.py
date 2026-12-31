@@ -240,7 +240,7 @@ def test_check_constraints():
     1,0,1,0.15
     1,1,0,0.2
     1,1,1,0.2''')
-    x.load_data(datafile)
+    x.load_data(datafile, formulation="joint")
     x.check_constraints()
     assert (0.5, ['X00.Y00', '1']) in x.constraints[0]
 
@@ -269,7 +269,7 @@ def test_causalproblem():
     1,1,0,0.2
     1,1,1,0.2''')
     x.set_estimand(x.p('Y(X=1)=1') - x.p('Y(X=0)=1'))
-    x.load_data(datafile)
+    x.load_data(datafile, formulation="joint")
     z = x.write_program()
     assert 'objvar' in z.parameters
     assert 'X00.Y00' in z.parameters

@@ -113,6 +113,17 @@ solver runtime or peak memory.
 the budget and can exhaust memory. Extremely large exponents are rejected
 even during counting to avoid allocating enormous integers.
 
+### Automatic selection of data equations
+
+`problem.load_data(table)` uses linear block equations for complete
+rectangular observational summaries and keeps the joint formulation
+for other inputs. Check `problem.last_formulation` after loading a table.
+Use `formulation="joint"` to request the traditional equations or
+`formulation="rectangular"` to require the linear replacement.
+Explicit zero cells are supported. SCIP still checks feasibility, including
+when the objective simplifies to a constant. See the [selection rules,
+benchmarks and examples](docs/rectangular.md).
+
 ### Inspect solver progress
 
 Install the [plot extra](#optional-features) and use the following inside

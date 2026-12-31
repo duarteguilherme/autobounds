@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Default numerical `load_data` to `formulation="auto"`. Use linear block
+  equations on complete rectangular summaries, retaining root substitution
+  and structural independence restrictions. Select `"joint"` for legacy
+  equations or `"rectangular"` to require replacement. Expose
+  `last_formulation` and `DAG.is_rectangular`.
+- Preserve unknown root margins for partial mass tables and detect
+  contradictions when an entire response district is excluded. Support
+  rational probabilities on the joint fallback and CSV paths in replay.
+
 - Reject missing causal estimands before starting SCIP workers. Report
   unbounded and ambiguous infeasible-or-unbounded statuses explicitly (#13).
 - Correct conditional signs and multivalued conditional means. Reject

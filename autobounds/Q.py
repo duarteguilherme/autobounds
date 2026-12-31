@@ -1,6 +1,9 @@
 # This class defines results from Q, which translates to strata events defined as probability over variables (P)
 # See documentation for details
 # 
+from fractions import Fraction
+
+
 def remove_one(part):
     """
     Removes the element `1` or `'1'` from the second part of an algebraic term 
@@ -173,12 +176,12 @@ class Q():
             _lst = [(1, [lst])]
         elif isinstance(lst, float):
             _lst = [(1 * lst, ['1'])]
-        elif isinstance(lst, int):
+        elif isinstance(lst, (int, Fraction)):
             _lst = [(1 * lst, ['1'])]
         elif 'Q.Q' in str(type(lst)):
             _lst = lst._event
         else:
-            raise TypeError('Q() argument must be an int, float, or str')
+            raise TypeError('Q() argument must be an int, float, Fraction, or str')
         return _lst
 
 #    def __getitem__(self, item):

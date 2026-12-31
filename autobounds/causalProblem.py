@@ -543,8 +543,14 @@ class causalProblem:
                 raw=call_kwargs.get("raw"),
                 summary=call_kwargs.get("summary"),
             )
+        # A rejected table must not become part of a later replay.
+        previous = len(self._operation_log)
         self._record_load_data_operation(tuple(), call_kwargs)
-        return self._default_bounder.load_data(**call_kwargs)
+        try:
+            return self._default_bounder.load_data(**call_kwargs)
+        except Exception:
+            del self._operation_log[previous:]
+            raise
 
     def load_data_do(self, *args, **kwargs):
         return self._default_bounder.load_data_do(*args, **kwargs)

@@ -84,7 +84,46 @@ def independence_templates(canonical):
     return tuple(templates)
 
 
-def append_independences(program, templates, excluded):
+def _fixed_sum(names, known_sums):
+    """Certify a marginal by a disjoint cover of observed response events."""
+    remaining, value = set(names), Fraction(0)
+    for support, fixed in known_sums:
+        if support <= remaining:
+            remaining.difference_update(support)
+            value += fixed
+            if not remaining:
+                return value
+    return None
+
+
+def _projected_independences(program, component, left, right, known_sums):
+    """Expose linear consequences of independence without relaxing the model.
+
+    If A and B are independent response vectors, a known probability p
+    of any event E(A) implies P(E(A), B=b) = p P(B=b). Project observed
+    supports onto A to propose events, then verify each projected mass
+    by disjoint sums. The original type-level products remain in force.
+    """
+    groups = [frozenset(row) for row in left]
+    groups.append(component.difference(*groups))  # omitted normalization category
+    candidates = set()
+    for support, _ in known_sums:
+        if not support <= component:
+            continue
+        event = frozenset().union(*(group for group in groups if group & support))
+        if event and event != component and event not in groups:
+            candidates.add(event)
+    for event in sorted(candidates, key=lambda s: (len(s), sorted(s))):
+        mass = _fixed_sum(event, known_sums)
+        if mass is None:
+            continue
+        for group in right:
+            row = [[name] for name in group if name in event]
+            row.extend([str(-mass), name] for name in group)
+            program.constraints.append(row + [['==']])
+
+
+def append_independences(program, templates, excluded, *, project=False):
     """Add marginal definitions and only (r-1)(c-1) product equations.
 
     Auxiliary marginals prevent expansion of products of large sums. Reuse
@@ -105,13 +144,9 @@ def append_independences(program, templates, excluded):
             return None
         # A root marginal is often a disjoint union of observed joint cells.
         # Substitute its exact known sum before introducing any bilinearity.
-        remaining, value = set(names), Fraction(0)
-        for support, fixed in known_sums:
-            if support <= remaining:
-                remaining.difference_update(support)
-                value += fixed
-                if not remaining:
-                    return str(value)
+        value = _fixed_sum(names, known_sums)
+        if value is not None:
+            return str(value)
         if len(names) == 1:
             return names[0]
         if names not in marginals:
@@ -135,6 +170,11 @@ def append_independences(program, templates, excluded):
             if not already_normalized and normalization not in program.constraints:
                 program.constraints.append(normalization)
             normalized.add(support)
+        if project:
+            for a, b in ((left, right), (right, left)):
+                _projected_independences(program, frozenset(support),
+                                         [active(s) for s in a],
+                                         [active(s) for s in b], known_sums)
         left_names = [marginal(s) for s in left]
         right_names = [marginal(s) for s in right]
         for i, a in enumerate(left_names):
