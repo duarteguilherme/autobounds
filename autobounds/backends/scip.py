@@ -11,10 +11,10 @@ get_symb_func = {'==': eq, '<=': le, '>=': ge}
 from ..results import EndpointResult, SolverResult
 
 
-def run_scip_worker(model, sense, filename, dgp_filename):
+def run_scip_worker(model, sense, filename, dgp_filename, likelihood=None):
     """Construct native SCIP state in its owning process from picklable data."""
     try:
-        compiled = ScipBackend.build_model(model, sense)
+        compiled = ScipBackend.build_model(model, sense, likelihood)
         solve_scip(compiled, filename, False, dgp_filename)
     except Exception:
         import traceback
@@ -33,7 +33,8 @@ class ScipBackend:
     def _inspection_model(self, sense):
         """Lazily recreate an unsolved parent-side model for legacy inspection."""
         if sense not in self._inspection_models:
-            self._inspection_models[sense] = self.build_model(self.compiled_model, sense)
+            self._inspection_models[sense] = self.build_model(
+                self.compiled_model, sense, self.likelihood)
         return self._inspection_models[sense]
 
     @property
@@ -49,7 +50,7 @@ class ScipBackend:
         return not model.parameters
 
     @staticmethod
-    def build_model(model, sense):
+    def build_model(model, sense, likelihood=None, *, row_names=None):
         from pyscipopt import Model, quicksum
         if model.parameters:
             raise ValueError("Bind symbolic parameters before SCIP compilation")
@@ -65,8 +66,14 @@ class ScipBackend:
                 lambda a, b: a * b, (variables[name] for name in term.variables), 1)
                 for term in polynomial.terms)
 
-        for constraint in model.constraints:
-            compiled.addCons(get_symb_func[constraint.relation](expression(constraint.expression), 0))
+        for index, constraint in enumerate(model.constraints):
+            row = get_symb_func[constraint.relation](expression(constraint.expression), 0)
+            compiled.addCons(row, name=row_names[index] if row_names else "")
+        if likelihood is not None:
+            from pyscipopt import log
+            compiled.addCons(quicksum(-w*log(variables[name])
+                                      for name, w in likelihood.counts.items())
+                             <= likelihood.budget)
         # SCIP requires a linear objective; use a free auxiliary for general models.
         objective = expression(model.objective)
         if model.objective.degree > 1:
@@ -85,12 +92,13 @@ class ScipBackend:
                             EndpointResult.from_dict(bounds[1]), bounds[2], bounds[3], dgps)
 
     def solve(self, model, *, verbose=True, epsilon=-10, theta=0.01,
-              maxtime=None, debug=False, return_dgps=False, track_progress=False):
+              maxtime=None, debug=False, return_dgps=False, track_progress=False, likelihood=None):
         from contextlib import ExitStack
         from ..support import eliminate_zero_variables
         model = eliminate_zero_variables(model)
         self.progress = None
         self.compiled_model = model
+        self.likelihood = likelihood
         self._inspection_models.clear()
         if not self.supports(model):
             raise ValueError("SCIP requires a numeric model; bind symbolic parameters first")
@@ -113,7 +121,7 @@ class ScipBackend:
                 for sense, path, dgp_path in zip(
                         ('minimize', 'maximize'), paths, dgp_paths):
                     process = ctx.Process(target=run_scip_worker,
-                                          args=(model, sense, path, dgp_path))
+                                          args=(model, sense, path, dgp_path, likelihood))
                     processes.append(process)
                     process.start()
                 bounds = parse_bounds_scip(

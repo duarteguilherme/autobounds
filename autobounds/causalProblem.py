@@ -567,11 +567,19 @@ class causalProblem:
         return self._default_bounder.load_data_gaussian(*args, **kwargs)
 
     def read_data(self, *args, **kwargs):
+        """Record raw observations, optionally with do='A=0,B=1' or do=['A','B']."""
         data_kwargs = self._normalize_read_data_args(args, kwargs)
         raw = data_kwargs["raw"]
         if raw is None:
             raise Exception("Data was not introduced!")
         datam = deepcopy(raw) if isinstance(raw, pd.DataFrame) else pd.read_csv(raw)
+        if data_kwargs["do"]:
+            from .data_utils import normalize_raw_do
+            if self.continuous_outcome or data_kwargs["cond"] or data_kwargs["covariates"]:
+                raise ValueError("Interventions require unconditional discrete data")
+            datam, data_kwargs["do"] = normalize_raw_do(
+                datam, data_kwargs["do"], self._default_bounder.number_values)
+            data_kwargs["raw"] = datam
         if self.continuous_outcome:
             datam, _ = self._prepare_continuous_loaded_data(raw=datam, summary=None)
             data_kwargs["raw"] = datam
@@ -620,6 +628,7 @@ class causalProblem:
             "_read_data_state",
             {
                 "raw": datam,
+                "do": data_kwargs["do"],
                 "covariates": covariates,
                 "inference": bool(data_kwargs["inference"]),
                 "cond": cond,
@@ -647,6 +656,12 @@ class causalProblem:
     def solve(self, *args, **kwargs):
         # Simple path: one internal bounder, no orchestration requested.
         ci = kwargs.get("ci", False)
+        if ci and kwargs.get("ci_method") == "kl_subsampling":
+            from .workflows.kl_subsampling import solve_kl_subsampling
+            return solve_kl_subsampling(self, *args, **kwargs)
+        if ci and kwargs.get("ci_method") == "projection":
+            from .workflows.projection import solve_projection
+            return solve_projection(self, *args, **kwargs)
         if len(self._bounders) == 0:
             if self.continuous_outcome:
                 point_result = self._solve_continuous_outcome_ate(**kwargs)
@@ -656,6 +671,27 @@ class causalProblem:
                     print(f"Primal: [{point_result['point lb primal']}, {point_result['point ub primal']}]")
                 return point_result
             if ci:
+                from .workflows.directional import SUBSAMPLE_OPTIONS, try_directional
+                from .exceptions import UnsupportedModelError
+
+                method = kwargs.get("ci_method", "auto")
+                if method in ("auto", "directional_delta", "vertex_delta"):
+                    if args:
+                        raise ValueError("Use keyword arguments when ci=True in causalProblem.solve().")
+                    explicit = method != "auto"
+                    if SUBSAMPLE_OPTIONS.intersection(kwargs):
+                        if explicit:
+                            raise ValueError(f"Subsampling options conflict with {method}")
+                    else:
+                        result, reason = try_directional(self, kwargs)
+                        if result is not None:
+                            return result
+                        if explicit:
+                            raise UnsupportedModelError(reason)
+                        if kwargs.get("verbose_result", True):
+                            print(f"{reason}. Using numerical subsampling.", flush=True)
+                        kwargs["_symbolic_fallback"] = reason
+                    kwargs.pop("ci_method", None)
                 return self._solve_with_subsampling_ci(*args, **kwargs)
             if any(step["method"] == "read_data" for step in self._operation_log):
                 replay_context = self._prepare_replay_context()

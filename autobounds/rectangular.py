@@ -8,7 +8,7 @@ from .exceptions import UnsupportedModelError
 from .model import rational
 
 
-def report_plan(dag, variables):
+def report_plan(dag, variables, *, fixed=()):
     """Find the observed inputs and response block for each reported split.
 
     Trace backwards until a reported parent fixes the input. Every omitted
@@ -18,7 +18,7 @@ def report_plan(dag, variables):
     """
     if isinstance(variables, str):
         variables = [v.strip() for v in variables.split(',')]
-    observed = set(variables)
+    observed = set(variables) | set(fixed)
     if not observed or not observed <= dag.V:
         raise ValueError("Specify a nonempty set of observed DAG variables")
     if any(dag.find_parents(u) for u in dag.U):
@@ -26,7 +26,7 @@ def report_plan(dag, variables):
     owner = {v: i for i, group in enumerate(dag.find_c_components()) for v in group}
     plan = []
     for node in dag.order:
-        if node not in observed:
+        if node not in observed or node in fixed:
             continue
         pending = set(dag.find_parents_no_u(node))
         seen, inputs = set(), set()

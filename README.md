@@ -1,6 +1,6 @@
 # Autobounds
 
-Autobounds is an advanced software tool designed to automate the calculation of partial identification bounds in causal inference problems (we're still in beta, so expect many changes soon).
+AutoBounds is a Python package for computing partial identification bounds on causal effects in discrete models.
 
 Developed by researchers at the University of Pennsylvania, Johns Hopkins University, and Princeton University, Autobounds leverages polynomial programming and dual relaxation techniques to compute the sharpest possible bounds on causal effects, even when data is incomplete or mismeasured. You can learn more in their research paper.
 
@@ -317,24 +317,127 @@ Additional observational margins are already implied by the joint distribution.
 A runnable example printing the complete formulas and solve time is available
 in [examples/symbolic_factorial.py](examples/symbolic_factorial.py).
 
-## Confidence Intervals (Subsampling)
+## Confidence intervals
 
-`causalProblem.solve(ci=True, ...)` now computes confidence intervals using subsampling (without replacement) by replaying your loaded datasets and model steps.
-Prefer loading analysis data with `read_data(...)` for this flow (legacy `load_data(...)` is still supported).
+`causalProblem.solve(ci=True)` selects an inference method automatically for
+a single discrete problem. It looks for symbolic bounds for up to 300
+seconds. AutoBounds uses Fang–Santos directional inference only for verified
+affine programs and linear-fractional targets with a well-separated,
+point-identified positive denominator. Multilinear targets default to
+corrected subsampling. For stable vertex families, the separate conservative
+vertex-wise method is available with `ci_method="vertex_delta"`. Inspect
+`result["inference"]["calibration"]` for directional runs. If symbolic derivation
+times out, is unsupported, or lacks the `symbolic` extra, AutoBounds uses
+corrected numerical subsampling. When empirical frequencies violate the model,
+affine directional inference warns and returns symbolic estimates with
+`result["empirically_compatible"] == False`. Sampling variation can cause a
+violation. Formal testing is planned through Ablation. Numerical subsampling
+still requires feasible full-sample bounds.
 
-Default subsample size per dataset:
+```python
+result = problem.solve(ci=True, symbolic_timeout=300, seed=42)
+print(result["ci method"], result["inference"])
+```
 
-- `m = n` if `n < 120`
-- otherwise `m = min(n, max(80, floor(n**0.7)))`
+Use `ci_method="directional_delta"` to require Fang–Santos inference or
+`ci_method="recentered_subsampling"` to skip symbolic search. Providing
+subsampling-specific options such as `subsample_size`, `failure_policy` or
+`rep_seeds` also selects subsampling. See the [directional inference
+guide](docs/directional.md) for sampling assumptions, ties and coverage limits.
+
+### Projection
+For raw discrete samples from a common population, use
+`result = problem.solve(ci=True, ci_method="projection", alpha=0.05)`
+for Clopper–Pearson projection. Install the `inference` extra for SciPy and Clarabel.
+Projection uses `solver="auto"` by default. It tries Clarabel on verified affine
+programs and uses SCIP for other models or inconclusive solves. Check
+`result["solver"]` to see which solver returned the interval. Set
+`projection_method="kl"` for an asymptotic joint multinomial likelihood
+region across independent samples. Sparse cells can impair its coverage.
+Combine observational samples with randomized arms by calling
+`problem.read_data(raw=observational)` and
+`problem.read_data(raw=experiment, do=["A", "B"])` before solving.
+Check `result["status"]`, `result["outer"]` and `result["sources"]`. See the
+[factorial example](examples/factorial_projection.py) and the
+[coverage and timing comparison](docs/projection.md).
+
+### Minimum-KL repair for subsampling
+
+For one raw discrete sample, use
+`problem.solve(ci=True, ci_method="kl_subsampling", seed=42)`.
+This option screens the full sample, fits compatible probabilities by
+minimum KL when needed, and uses a common cutoff for both endpoints.
+See [the procedure and returned diagnostics](docs/kl-subsampling.md).
+
+### Subsampling
+
+A verbose run explains the default method, sampling assumptions and
+coverage limitations. Use `verbose_result=False` to hide this explanation.
+If any draws use relaxed assumptions or fail, AutoBounds issues one
+summary `UserWarning` even in quiet mode.
+
+For programmatic use, `result["inference"]` contains the method, settings,
+assumptions, coverage note and alternative projection options. Check
+`result["fallback_draws"]` and `result["unresolved_draws"]` for what happened
+during the run. See the [projection guide](docs/projection.md) for the
+assumptions behind each alternative.
+
+By default, `failure_policy="iis"` keeps the full-sample model intact. If
+the full sample has no usable bounds, inference stops. For an unsuccessful
+draw, AutoBounds replays the same rows and asks SCIP for an irreducible
+infeasible subsystem (`generateIIS`) only after confirming infeasibility.
+The empirical probabilities, graph restrictions, probability axioms and
+estimand stay fixed. Only explicit calls to `add_assumption`, `add_constraint`
+and `set_p_to_zero` are eligible for removal. For stratified data the
+fallback runs separately within each stratum.
+
+When several declarations appear in a conflict, AutoBounds temporarily
+removes the most recent one and checks again. An IIS can be nonunique.
+This rule does not identify a false assumption or guarantee the fewest
+removals. Inspect `fallback_draws`, `unresolved_draws` and `iis_diagnostics`.
+Each diagnostic gives the draw seed and the solves in replay order.
+The numbers in `conflicts` and `dropped` index `assumption_order` starting
+at one. A dropped declaration can still leave the draw unresolved.
+
+If SCIP cannot certify an IIS, no eligible declaration remains, or the
+installed PySCIPOpt lacks `generateIIS`, unresolved draws count as infinite
+inward errors in both tails. With any unresolved draws, the interval uses
+empirical order statistics. For example, 26 unresolved draws out of 1,000
+force the 95% interval to the supplied limits, or to [-1, 1] for
+`set_ate` and unbounded endpoints for other estimands without limits.
+Use `failure_policy="discard"` for the previous behavior of excluding failed
+draws without retrying. Relaxation changes the model for affected draws.
+Coverage can be sensitive to binding assumptions and is not guaranteed.
+
+Recentered subsampling applies a finite-population correction by default.
+Drawing `b` rows from `n` without replacement reduces the variability of
+the subsample mean about the full mean by a variance factor of `1 - b/n`.
+For each bound the corrected root is
+`sqrt(b / (1 - b/n)) * (theta_b - theta_n)`. The interval calculation
+takes quantiles of this root and divides by `sqrt(n)`. For example,
+when `b = 25` and `n = 100`, the quantile adjustments are about 15.5%
+larger in magnitude than under the previous scaling.
+
+This adjustment preserves the full-data point estimates. For nonlinear
+bounds it is a first-order approximation and does not guarantee finite-sample
+coverage. The workflow uses realized row counts pooled across raw datasets
+and strata. A single pooled multiplier is approximate when sampling fractions
+differ. Fixed summary tables do not contribute to the sample counts.
 
 Important options:
 
-- `nsamples` (default `200`): number of subsampling replications
-- `subsample_rate` (default `0.7`): exponent used when `subsample_size` is not set
-- `subsample_size` (default `None`): explicit fixed `m` per dataset (overrides rate rule)
-- `ci_method`:
-  - `"empirical_subsample_quantile"` (legacy default): direct quantiles of subsample bounds
-  - `"recentered_subsampling"`: uses `sqrt(b) * (theta_b - theta_n)` recentering and `1/sqrt(n)` back-transform
+- `nsamples` (default `1000`) sets the replication count.
+- `subsample_rate` (default `0.7`) gives `b = max(1, floor(n**subsample_rate))`
+  per raw dataset before any stratified allocation.
+- `subsample_size` overrides the rate. With correction enabled, use a
+  positive size strictly smaller than each raw dataset. Stratification
+  may increase the realized size to preserve observed covariate levels.
+- `finite_population_correction=False` reproduces the previous
+  `sqrt(b)` root. Use identical `rep_seeds` to compare the two scalings.
+
+The results report `sample size n`, `subsample size b`, `finite population
+correction` and `subsampling multiplier`. The multiplier maps raw endpoint
+deviations to the full-sample scale, including the final division by `sqrt(n)`.
 
 Example:
 
@@ -375,7 +478,7 @@ plotting libraries or regression/inference libraries.
 | Extra | Features | Additional dependencies |
 | --- | --- | --- |
 | `plot` | DAG and bound plots | matplotlib, plotnine |
-| `inference` | Regression-based covariate models, Gaussian/KL data constraints | scipy, statsmodels |
+| `inference` | Projection, regression-based covariate models, Gaussian/KL data constraints | scipy, statsmodels, clarabel |
 | `symbolic` | Exact cdd hull bounds | pycddlib, with native cddlib/GMP prerequisites |
 
 For a checkout, install the extras you need:
@@ -460,6 +563,43 @@ At the matrix level, `LinearResponseModel(..., constraints=[row],
 constraint_labels=["t"])` provides the same functionality. Exact certificates
 refer to the concatenated data and constraint rows.
 
+
+### Independent response blocks
+
+For a target that is affine in each block separately, `SymbolicProblem`
+can enumerate the vertices of each response polytope. Every reported data
+equation and assumption must be affine and confined to one independent block
+after normalization. Use unconditional or interventional data for this path.
+Root-conditional data and homogeneity declarations still use the parametric
+reduction rules. The solver checks this structure automatically.
+
+```python
+from autobounds import DAG, SymbolicProblem
+
+problem = SymbolicProblem(DAG("X -> M, M -> Y"))
+for x in (0, 1):
+    problem.add_data(f"M(X={x})=1", f"m{x}")
+    problem.add_data(f"Y(M={x})=1", f"y{x}")
+a = problem.p("M(X=0)=0&M(X=1)=1")
+b = problem.p("Y(M=0)=0&Y(M=1)=1")
+problem.set_estimand(a + b - 2*a*b)
+bounds = problem.solve()
+print(bounds.evaluate(dict(m0=.2, m1=.8, y0=.3, y1=.9)))  # (0.38, 0.48)
+```
+
+`bounds.lower` and `bounds.upper` are exact SymPy expressions on the
+domain `bounds.compatibility`. The evaluator raises on incompatible data.
+Each entry of `bounds.factors` lists candidate polynomials and the conditions
+under which their vertices are feasible. The solver combines the ranges of
+independent factors using all four endpoint products, including signed cases.
+See [the binary chain example](examples/symbolic_multilinear.py).
+
+Enumeration can grow exponentially. The multilinear backend limits the sum
+of active bases considered and vertex combinations to 10,000 by default.
+To change the budget, use `problem.write_program().solve(max_candidates=20000)`
+after checking that `problem.solver_selection["method"]` is `"multilinear"`.
+Exceeding the budget raises `UnsupportedModelError` without returning
+partial bounds.
 
 ### Automatic parametric LP reduction
 

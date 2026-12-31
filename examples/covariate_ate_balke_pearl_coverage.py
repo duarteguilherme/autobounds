@@ -11,6 +11,8 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_compl
 import numpy as np
 import pandas as pd
 
+from autobounds.workflows.subsampling import recentered_scale
+
 
 def simulate_covariate_data(n: int, seed: int) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
@@ -178,7 +180,6 @@ def recentered_ci(
 ) -> dict[str, float]:
     theta_lb, theta_ub = solve_fn(df)
     n = int(df.shape[0])
-    m = _resolve_subsample_size(n, subsample_rate, subsample_size)
     if subsample_dfs is not None:
         if len(subsample_dfs) != b:
             raise ValueError("subsample_dfs length must match b.")
@@ -208,8 +209,9 @@ def recentered_ci(
 
     lb_arr = np.asarray([x[0] for x in samples], dtype=float)
     ub_arr = np.asarray([x[1] for x in samples], dtype=float)
-    t_lb = np.sqrt(m) * (lb_arr - theta_lb)
-    t_ub = np.sqrt(m) * (ub_arr - theta_ub)
+    scales = np.array([recentered_scale(n, len(sample)) for sample in sample_dfs])
+    t_lb = scales * (lb_arr - theta_lb)
+    t_ub = scales * (ub_arr - theta_ub)
     sqrt_n = np.sqrt(n)
     return {
         "point lb dual": float(theta_lb),

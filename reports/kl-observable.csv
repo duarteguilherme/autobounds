@@ -1,0 +1,29 @@
+case,method,contained
+trial,CP,0.955
+trial,Agrawal,0.999
+trial,Wilks,0.952
+trial,half-moment,0.999
+rare,CP,0.995
+rare,Agrawal,1.0
+rare,Wilks,0.995
+rare,half-moment,1.0
+IV,CP,0.967
+IV,Agrawal,1.0
+IV,Wilks,0.948
+IV,half-moment,1.0
+IV face,CP,0.957
+IV face,Agrawal,1.0
+IV face,Wilks,0.941
+IV face,half-moment,0.998
+observational,CP,0.96
+observational,Agrawal,1.0
+observational,Wilks,0.958
+observational,half-moment,1.0
+factorial,CP,0.959
+factorial,Agrawal,0.999
+factorial,Wilks,0.957
+factorial,half-moment,0.999
+fusion,CP,0.964
+fusion,Agrawal,1.0
+fusion,Wilks,0.95
+fusion,half-moment,0.999

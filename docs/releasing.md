@@ -1,6 +1,6 @@
 # Preparing a release
 
-The current candidate is **0.1.0rc1**. Preparation does not upload distributions
+The target release is **1.0.0**. Preparation does not upload distributions
 or create a release tag.
 
 1. Update the literal `__version__` in `autobounds/_version.py`. Setuptools reads
@@ -18,8 +18,8 @@ or create a release tag.
 
    ```bash
    python -m pip install build twine
-   python -m build --outdir dist/0.1.0rc1
-   python -m twine check --strict dist/0.1.0rc1/*.whl dist/0.1.0rc1/*.tar.gz
+   python -m build --outdir dist/1.0.0
+   python -m twine check --strict dist/1.0.0/*.whl dist/1.0.0/*.tar.gz
    python ci/test_wheel.py
    python ci/test_wheel.py --extras plot,inference,symbolic
    ```
@@ -35,7 +35,7 @@ or create a release tag.
    for upload. Do not mix old distributions into the upload directory.
 
 After approval to publish, upload those reviewed files to TestPyPI, verify an
-installation of the exact candidate, then publish the intended version to PyPI
+installation of the exact build, then publish the intended version to PyPI
 and create its matching Git tag/release. Do not change files after validation
 without rebuilding and repeating the checks. Publication credentials and a
 release tag are not configured by this preparation procedure.

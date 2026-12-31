@@ -16,6 +16,8 @@ import numpy as np
 import scipy.optimize
 from matplotlib.ticker import MultipleLocator
 
+from autobounds.workflows.subsampling import recentered_scale
+
 NORMAL_975 = 1.959963984540054
 
 # ATE lower-bound candidate order uses:
@@ -517,7 +519,7 @@ def recentered_subsampling_lower_endpoint(
     for i in range(b):
         sub = draw_iv_subsample(data, m=m, rng=rng)
         draws[i] = lower_bound_from_data(sub)[0]
-    t = np.sqrt(m) * (draws - theta_n)
+    t = recentered_scale(n, m) * (draws - theta_n)
     return float(theta_n - np.quantile(t, 1.0 - (alpha / 2.0)) / np.sqrt(n))
 
 
@@ -536,7 +538,7 @@ def recentered_subsampling_upper_endpoint(
     for i in range(b):
         sub = draw_iv_subsample(data, m=m, rng=rng)
         draws[i] = upper_bound_from_data(sub)[0]
-    t = np.sqrt(m) * (draws - theta_n)
+    t = recentered_scale(n, m) * (draws - theta_n)
     return float(theta_n - np.quantile(t, alpha / 2.0) / np.sqrt(n))
 
 

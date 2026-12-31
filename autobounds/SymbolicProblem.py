@@ -14,16 +14,17 @@ from .linear_response import LinearResponseModel
 
 
 class SymbolicProblem:
-    """Declare a graph, symbolic data, and a linear causal estimand.
+    """Declare a graph, symbolic data, and a causal estimand.
 
     Like Bounder, ``p`` returns queries supporting arithmetic. Unlike Bounder,
     ``load_data`` declares available distributions, not their numerical values.
     ``solve`` returns sharp symbolic lower and upper envelopes.
 
-    The initial graph adapter supports queries and data confined to one
-    unrestricted response component. A nonsingleton component must have a
-    latent parent shared by all its variables. Separate independent components
-    are never pooled. Conditioning on independent observed roots is supported
+    The linear adapter uses one unrestricted response component. Multi-affine
+    targets over independent polytopes use guarded vertex enumeration. Each
+    nonsingleton component must have a latent parent shared by all its
+    variables. Separate independent components are never pooled.
+    Conditioning on independent observed roots is supported
     via its equivalent intervention; conditioning elsewhere is rejected.
 
     Solver selection is automatic. Simple linear declarations use the fast
@@ -179,7 +180,7 @@ class SymbolicProblem:
         return expression
 
     def set_estimand(self, estimand):
-        """Set a rational linear query, including differences such as an ATE."""
+        """Set a response query, including products across independent blocks."""
         query = self.p(estimand) if isinstance(estimand, str) else estimand
         self.estimand = self._linear_expression(query)
         return self
@@ -372,7 +373,7 @@ class SymbolicProblem:
         return self
 
     def write_program(self):
-        """Compile declarations into a linear or parametric response program."""
+        """Choose the linear, multi-affine or parametric response solver."""
         if self.estimand is None:
             raise ValueError("Set an estimand before generating the problem.")
         self.solver_selection = None
@@ -393,6 +394,13 @@ class SymbolicProblem:
                   'nonlinear response expressions' if nonlinear else
                   'multiple independent response components' if len(active) > 1 else None)
         use_reduction = self.parametric is True or (self.parametric is None and reason is not None)
+        if nonlinear and self.parametric is None and len(active) > 1:
+            from .multilinear import MultilinearProgram
+            program = MultilinearProgram.detect(self, normalized[0])
+            if program is not None:
+                self.solver_selection = dict(method='multilinear',
+                                             reason='independent response polytopes')
+                return program
         if use_reduction:
             from .parametric import ParametricResponseProgram
             self.solver_selection = dict(method='parametric_reduction',

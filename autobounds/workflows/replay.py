@@ -84,6 +84,7 @@ class ReplayWorkflow:
             "covariates": local_kwargs.get("covariates", None),
             "inference": local_kwargs.get("inference", False),
             "cond": local_kwargs.get("cond", []),
+            "do": local_kwargs.get("do", []),
             "categorical": local_kwargs.get("categorical", True),
             "model": local_kwargs.get("model", None),
             "nsamples": local_kwargs.get("nsamples", 1000),
@@ -106,7 +107,7 @@ class ReplayWorkflow:
             }
         )
 
-    def _prepare_replay_context(self):
+    def _prepare_replay_context(self, *, exclude=()):
         """Cache the fixed prefix and replay later operations in their order.
 
         Operations after data loading may depend on sample-specific zero cells
@@ -126,6 +127,8 @@ class ReplayWorkflow:
         data_seen = False
         for step in context._operation_log:
             method = step["method"]
+            if method in exclude:
+                continue
             call_args = deepcopy(step["args"])
             call_kwargs = deepcopy(step["kwargs"])
             if method in {"load_data", "read_data"}:
@@ -234,13 +237,15 @@ class ReplayWorkflow:
                         "cond": cond,
                     }
                 else:
-                    replay_bounder.load_data(raw=work_df, cond=cond)
+                    replay_bounder.load_data(raw=work_df, cond=cond, do=call_kwargs.get("do", []))
                 continue
 
             getattr(replay_bounder, method)(*call_args, **call_kwargs)
 
+        retry = replay_context.get("retry")
         if covariate_read_payload is not None:
-            res = context._solve_covariate_read_data_by_strata(
+            res = context._inference_workflow._solve_covariate_read_data_by_strata(
+                retry=retry,
                 base_bounder=replay_bounder,
                 raw_df=covariate_read_payload["raw_df"],
                 covariates=covariate_read_payload["covariates"],
@@ -251,6 +256,8 @@ class ReplayWorkflow:
                 limits=limits,
                 return_dgps=return_dgps,
             )
+        elif retry is not None:
+            res = retry(replay_bounder)
         else:
             res = replay_bounder.solve(
                 ci=False,
@@ -356,7 +363,7 @@ class ReplayWorkflow:
                         "cond": cond,
                     }
                 else:
-                    replay_bounder.load_data(raw=work_df, cond=cond)
+                    replay_bounder.load_data(raw=work_df, cond=cond, do=call_kwargs.get("do", []))
                 continue
 
             getattr(replay_bounder, method)(*call_args, **call_kwargs)

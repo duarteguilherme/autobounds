@@ -279,6 +279,9 @@ def test_causalproblem_subsampling_ci_uses_explicit_subsample_size(monkeypatch):
     res = problem.solve(ci=True, nsamples=6, subsample_size=30, verbose_result=False)
 
     assert res["point lb dual"] == pytest.approx(280.0)
+    assert res["sample size n"] == 280
+    assert res["subsample size b"] == 60
+    assert res["subsampling multiplier"] == pytest.approx((60 / 220) ** .5)
     assert res["ci method"] == "recentered_subsampling"
     assert pd.notna(res["2.5% lb bounds"])
     assert pd.notna(res["97.5% ub bounds"])
@@ -355,7 +358,7 @@ def test_causalproblem_unsupported_ci_method_raises(monkeypatch):
     problem.set_ate("D", "Y")
     problem.load_data(raw=pd.DataFrame({"D": [0, 1] * 40, "Y": [0, 1] * 40}))
 
-    with pytest.raises(ValueError, match="Only 'recentered_subsampling' is available"):
+    with pytest.raises(ValueError, match="Unsupported ci_method"):
         problem.solve(ci=True, ci_method="empirical_subsample_quantile", verbose_result=False)
 
 
@@ -511,3 +514,121 @@ def test_solve_discrete_outcome_thresholds_replays_binary_outcomes(monkeypatch):
     assert out["thresholds"] == [1, 2, 3]
     assert seen_outcome_supports[0] == (0, 1, 2, 3)
     assert set(seen_outcome_supports[1:]) == {(0, 1)}
+
+
+def test_recentered_scale_recovers_sample_variance_without_replacement():
+    from itertools import combinations
+    import numpy as np
+    from autobounds.workflows.subsampling import recentered_scale
+
+    values = np.array([0., 1., 4., 6., 9.])
+    n = len(values)
+    for b in range(1, n):
+        means = np.array([np.mean(sample) for sample in combinations(values, b)])
+        roots = recentered_scale(n, b) * (means - values.mean())
+        assert roots.var() == pytest.approx(values.var(ddof=1))
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("correct", [True, False])
+def test_subsampling_corrects_both_endpoints_from_actual_draws(monkeypatch, workers, correct):
+    import numpy as np
+
+    monkeypatch.setattr(Bounder, "load_data", _fake_load_data_signal)
+    monkeypatch.setattr(Bounder, "solve", _fake_solve_signal)
+    problem = causalProblem(DAG("D -> Y"))
+    problem.set_ate("D", "Y")
+    raw = pd.DataFrame({"D": [0]*6 + [1]*6, "Y": [0, 1]*6})
+    problem.load_data(raw=raw)
+    options = {} if correct else {"finite_population_correction": False}
+    out = problem.solve(ci=True, nsamples=20, rep_seeds=list(range(20)),
+                        subsample_size=4, ci_workers=workers, return_subsample_dfs=True,
+                        verbose_result=False, **options)
+    deviations = np.array([df.D.mean() for df in out["subsample raw dfs"]]) - raw.D.mean()
+    assert deviations.min() < 0 < deviations.max()
+    multiplier = np.sqrt(4 / 8) if correct else np.sqrt(4 / 12)
+    assert out["finite population correction"] is correct
+    assert out["sample size n"] == 12 and out["subsample size b"] == 4
+    assert out["subsampling multiplier"] == pytest.approx(multiplier)
+    for label, q in [("2.5% lb bounds", .975), ("1% lb bounds", .99),
+                     ("97.5% ub bounds", .025), ("99% ub bounds", .01)]:
+        point = .5 if "lb" in label else 1.5
+        assert out[label] == pytest.approx(point - multiplier * np.quantile(deviations, q))
+    assert out["point lb primal"] == out["point lb dual"] == .5
+    assert out["point ub primal"] == out["point ub dual"] == 1.5
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"subsample_size": 0}, "positive"),
+    ({"subsample_size": 10}, "smaller"),
+    ({"subsample_size": 20}, "smaller"),
+    ({"subsample_rate": 1}, "smaller"),
+    ({"finite_population_correction": "False"}, "boolean"),
+])
+def test_invalid_correction_fails_before_solving(monkeypatch, options, message):
+    problem = causalProblem(DAG("D -> Y"))
+    problem.load_data(raw=pd.DataFrame({"D": [0, 1]*5, "Y": [1, 0]*5}))
+    problem.set_ate("D", "Y")
+    monkeypatch.setattr(Bounder, "solve", lambda *a, **kw: pytest.fail("unexpected solve"))
+    with pytest.raises(ValueError, match=message):
+        problem.solve(ci=True, **options)
+
+
+def test_stratified_correction_uses_realized_size(monkeypatch):
+    monkeypatch.setattr(Bounder, "load_data", _fake_load_data_signal)
+    monkeypatch.setattr(Bounder, "solve", _fake_solve_signal)
+    problem = causalProblem(DAG("D -> Y"))
+    problem.set_ate("D", "Y")
+    df = pd.DataFrame({"W": [0, 1, 2]*4, "D": [0, 1]*6, "Y": [1, 0]*6})
+    problem.read_data(raw=df, covariates=["W"])
+    # Preserving three strata requires three rows even if only two were requested.
+    result = problem.solve(ci=True, nsamples=3, rep_seeds=[0, 1, 2],
+                           subsample_size=2, verbose_result=False)
+    assert result["subsample size b"] == 3
+    assert result["subsampling multiplier"] == pytest.approx((3 / 9) ** .5)
+
+
+def test_all_singleton_strata_have_no_subsampling_variation(monkeypatch):
+    problem = causalProblem(DAG("D -> Y"))
+    data = pd.DataFrame({"W": range(8), "D": [0, 1]*4, "Y": [1, 0]*4})
+    problem.read_data(raw=data, covariates=["W"])
+    problem.set_ate("D", "Y")
+    monkeypatch.setattr(Bounder, "solve", lambda *a, **kw: pytest.fail("unexpected solve"))
+    with pytest.raises(ValueError, match="no subsampling variation"):
+        problem.solve(ci=True, subsample_size=4)
+
+
+@pytest.mark.parametrize("correct,policy", [(True, "iis"), (False, "discard")])
+def test_subsampling_explains_method_without_routine_warnings(
+        monkeypatch, capsys, correct, policy):
+    import json
+    import warnings
+
+    monkeypatch.setattr(Bounder, "load_data", _fake_load_data_signal)
+    monkeypatch.setattr(Bounder, "solve", _fake_solve_signal)
+    problem = causalProblem(DAG("D -> Y"))
+    problem.set_ate("D", "Y")
+    problem.load_data(raw=pd.DataFrame({"D": [0, 1] * 20, "Y": [0, 1] * 20}))
+    options = dict(ci=True, nsamples=3, rep_seeds=[1, 2, 3])
+    if not correct:
+        options.update(finite_population_correction=False, failure_policy=policy)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = problem.solve(**options)
+        message = capsys.readouterr().out
+        quiet = problem.solve(**options, verbose_result=False)
+    assert capsys.readouterr().out == ""
+    assert "Recentered subsampling (default method)" in message
+    assert ("enabled" if correct else "disabled") in message
+    assert ("IIS-based" if policy == "iis" else "discarded") in message
+    assert "multinomial KL" in message and "Clopper–Pearson" in message
+    info = result["inference"]
+    assert info == quiet["inference"]
+    assert info["uniform_coverage_guaranteed"] is False
+    assert info["coverage_note"] in message
+    assert all(note in message for note in info["assumptions"])
+    assert info["method"] == result["ci method"]
+    assert info["failure_policy"] == policy
+    assert info["finite_population_correction"] is correct
+    assert {m["projection_method"] for m in info["alternatives"]} == {"cp", "kl"}
+    json.dumps(info, allow_nan=False)

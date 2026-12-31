@@ -5,6 +5,17 @@ import pandas as pd
 from ..Bounder import Bounder
 
 
+def _ci_metadata(*results):
+    """Carry the common subsampling design through outcome aggregation."""
+    metadata = {}
+    for result in results:
+        for key in ("ci method", "ci workers", "finite population correction",
+                    "sample size n", "subsample size b", "subsampling multiplier"):
+            if key in result:
+                metadata.setdefault(key, result[key])
+    return metadata
+
+
 class ContinuousOutcomeWorkflow:
     def __init__(self, problem):
         self.problem = problem
@@ -320,10 +331,7 @@ class ContinuousOutcomeWorkflow:
                 out["1% lb bounds"] = float(weighted_result["1% lb bounds"])
                 out["97.5% ub bounds"] = float(weighted_result["97.5% ub bounds"])
                 out["99% ub bounds"] = float(weighted_result["99% ub bounds"])
-                if "ci method" in weighted_result:
-                    out["ci method"] = weighted_result["ci method"]
-                if "ci workers" in weighted_result:
-                    out["ci workers"] = weighted_result["ci workers"]
+                out.update(_ci_metadata(weighted_result))
             if want_dgps:
                 out["dgps"] = weighted_result["dgps"]
             return out
@@ -367,14 +375,7 @@ class ContinuousOutcomeWorkflow:
             out["1% lb bounds"] = float(lower_result["1% lb bounds"])
             out["97.5% ub bounds"] = float(upper_result["97.5% ub bounds"])
             out["99% ub bounds"] = float(upper_result["99% ub bounds"])
-            if "ci method" in lower_result:
-                out["ci method"] = lower_result["ci method"]
-            elif "ci method" in upper_result:
-                out["ci method"] = upper_result["ci method"]
-            if "ci workers" in lower_result:
-                out["ci workers"] = lower_result["ci workers"]
-            elif "ci workers" in upper_result:
-                out["ci workers"] = upper_result["ci workers"]
+            out.update(_ci_metadata(lower_result, upper_result))
         if want_dgps:
             out["dgps"] = {
                 "lower": lower_result["dgps"]["lower"],
@@ -426,22 +427,7 @@ class ContinuousOutcomeWorkflow:
             out["1% lb bounds"] = float(component_results["ey1_lower"]["1% lb bounds"] - component_results["ey0_upper"]["99% ub bounds"])
             out["97.5% ub bounds"] = float(component_results["ey1_upper"]["97.5% ub bounds"] - component_results["ey0_lower"]["2.5% lb bounds"])
             out["99% ub bounds"] = float(component_results["ey1_upper"]["99% ub bounds"] - component_results["ey0_lower"]["1% lb bounds"])
-            if "ci method" in component_results["ey1_lower"]:
-                out["ci method"] = component_results["ey1_lower"]["ci method"]
-            elif "ci method" in component_results["ey1_upper"]:
-                out["ci method"] = component_results["ey1_upper"]["ci method"]
-            elif "ci method" in component_results["ey0_lower"]:
-                out["ci method"] = component_results["ey0_lower"]["ci method"]
-            elif "ci method" in component_results["ey0_upper"]:
-                out["ci method"] = component_results["ey0_upper"]["ci method"]
-            if "ci workers" in component_results["ey1_lower"]:
-                out["ci workers"] = component_results["ey1_lower"]["ci workers"]
-            elif "ci workers" in component_results["ey1_upper"]:
-                out["ci workers"] = component_results["ey1_upper"]["ci workers"]
-            elif "ci workers" in component_results["ey0_lower"]:
-                out["ci workers"] = component_results["ey0_lower"]["ci workers"]
-            elif "ci workers" in component_results["ey0_upper"]:
-                out["ci workers"] = component_results["ey0_upper"]["ci workers"]
+            out.update(_ci_metadata(*component_results.values()))
         if want_dgps:
             out["dgps"] = {
                 "lower": {
@@ -534,8 +520,7 @@ class ContinuousOutcomeWorkflow:
                     "upper": {"status": f"continuous_component_{treatment_value}_upper", "thresholds": []},
                 }
 
-        ci_method = None
-        ci_workers = None
+        ci_metadata = {}
         for spec in threshold_weights:
             cutoff = int(spec["threshold"])
             lower_weight = float(spec["lower_weight"])
@@ -564,10 +549,8 @@ class ContinuousOutcomeWorkflow:
                     components[treatment_value]["1% lb bounds"] += lower_weight * float(threshold_result["1% lb bounds"])
                     components[treatment_value]["97.5% ub bounds"] += upper_weight * float(threshold_result["97.5% ub bounds"])
                     components[treatment_value]["99% ub bounds"] += upper_weight * float(threshold_result["99% ub bounds"])
-                    if ci_method is None:
-                        ci_method = threshold_result.get("ci method")
-                    if ci_workers is None and "ci workers" in threshold_result:
-                        ci_workers = threshold_result.get("ci workers")
+                    if not ci_metadata:
+                        ci_metadata = _ci_metadata(threshold_result)
                 if want_dgps:
                     components[treatment_value]["dgps"]["lower"]["thresholds"].append(
                         {
@@ -605,10 +588,7 @@ class ContinuousOutcomeWorkflow:
             out["1% lb bounds"] = float(y1["1% lb bounds"] - y0["99% ub bounds"])
             out["97.5% ub bounds"] = float(y1["97.5% ub bounds"] - y0["2.5% lb bounds"])
             out["99% ub bounds"] = float(y1["99% ub bounds"] - y0["1% lb bounds"])
-            if ci_method is not None:
-                out["ci method"] = ci_method
-            if ci_workers is not None:
-                out["ci workers"] = ci_workers
+            out.update(ci_metadata)
         if want_dgps:
             out["dgps"] = {
                 "lower": {

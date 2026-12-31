@@ -273,6 +273,11 @@ class ParametricBounds:
     def upper(self):
         return sp.Min(*self.upper_expressions, evaluate=False)
 
+    def directional_ci(self, tables, *, nsamples=10000, seed=None, kappa=None):
+        """Use complete independent multinomial count tables keyed by symbolic labels."""
+        from .workflows.symbolic_delta import symbolic_ci
+        return symbolic_ci(self, tables, nsamples=nsamples, seed=seed, kappa=kappa)
+
     def evaluate(self, probabilities):
         values = {str(k): sp.Rational(str(v)) for k, v in probabilities.items()}
         missing = {str(s) for s in self.symbols} - values.keys()

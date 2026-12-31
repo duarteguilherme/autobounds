@@ -37,7 +37,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "build"]
 plot = ["matplotlib", "plotnine"]
-inference = ["scipy", "statsmodels"]
+inference = ["scipy", "statsmodels", "clarabel>=0.11"]
 symbolic = ["pycddlib>=3.0.2,<4"]
 
 [project.urls]

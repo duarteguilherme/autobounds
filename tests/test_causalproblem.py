@@ -367,6 +367,7 @@ def test_continuous_outcome_conservative_threshold_ate_combines_ci_and_dgps(monk
                 out["1% lb bounds"] = base - 0.02
                 out["97.5% ub bounds"] = base + 0.11
                 out["99% ub bounds"] = base + 0.12
+                out["finite population correction"] = kwargs.get("finite_population_correction", True)
                 out["ci method"] = "recentered_subsampling"
                 out["ci workers"] = 3
             if kwargs.get("return_dgps", False):
@@ -392,7 +393,9 @@ def test_continuous_outcome_conservative_threshold_ate_combines_ci_and_dgps(monk
     problem.set_ate("D", "Y")
     df = pd.DataFrame({"D": [0, 1] * 10, "Y": np.linspace(10.0, 29.0, 20)})
     problem.load_data(raw=df)
-    out = problem.solve(ci=True, return_dgps=True, verbose_result=False)
+    out = problem.solve(ci=True, return_dgps=True, verbose_result=False,
+                        finite_population_correction=False)
+    assert out["finite population correction"] is False
 
     weights = [4.0, 4.0, 4.0, 4.0]
     ey1_lb_ci = 10.0 + sum(w * (0.2 * cutoff + 0.5 - 0.01) for cutoff, w in zip([1, 2, 3, 4], weights))
@@ -490,6 +493,7 @@ def test_continuous_outcome_solve_aggregates_ci_and_dgps(monkeypatch):
                 out["1% lb bounds"] = base - 0.2
                 out["97.5% ub bounds"] = base + 0.6
                 out["99% ub bounds"] = base + 0.7
+                out["finite population correction"] = kwargs.get("finite_population_correction", True)
                 out["ci method"] = "recentered_subsampling"
                 out["ci workers"] = 2
             if kwargs.get("return_dgps", False):
@@ -509,7 +513,9 @@ def test_continuous_outcome_solve_aggregates_ci_and_dgps(monkeypatch):
     problem.set_ate("D", "Y")
     df = pd.DataFrame({"D": [0, 1] * 10, "Y": np.linspace(10.0, 29.0, 20)})
     problem.load_data(raw=df)
-    out = problem.solve(ci=True, return_dgps=True, verbose_result=False)
+    out = problem.solve(ci=True, return_dgps=True, verbose_result=False,
+                        finite_population_correction=False)
+    assert out["finite population correction"] is False
 
     expected_reps = [11.5, 15.5, 19.5, 23.5, 27.5]
     expected_lb_ci = sum(expected_reps) - 0.1

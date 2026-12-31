@@ -150,7 +150,9 @@ def append_independences(program, templates, excluded, *, project=False, event_c
     used = set(program.parameters)
     marginals = {}
     normalized = set()
-    known_sums = _known_sums(program, event_cells) if templates else ()
+    # A removable assumption must never be substituted into a structural row.
+    known_sums = (_known_sums(program, event_cells)
+                  if templates and not getattr(program, "_preserve_rows", False) else ())
 
     def active(names):
         return tuple(sorted(n for n in names if n not in excluded))

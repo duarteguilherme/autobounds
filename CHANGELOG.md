@@ -1,6 +1,48 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — unreleased
+
+- Reserve Fang–Santos inference for affine bounds and supported
+  linear-fractional targets. Default to corrected subsampling for
+  multilinear targets. Offer the separate conservative vertex method
+  through `ci_method="vertex_delta"` for stable feasibility regions.
+
+- Warn about empirical incompatibility while retaining symbolic directional
+  estimates. Record violated restrictions separately from model testing.
+
+- Automatically try exact affine envelopes for discrete confidence intervals.
+  Use directional delta inference with near-binding selection on success,
+  and corrected subsampling on timeout or unsupported structure. The default
+  symbolic search budget is 300 seconds.
+
+- Explain subsampling assumptions and coverage limits in verbose output
+  and in `result["inference"]`. Warn once per run about relaxed assumptions
+  or failed draws, including when `verbose_result=False`.
+
+- Derive exact symbolic bounds for multi-affine targets on independent
+  response polytopes. Preserve vertex feasibility conditions and optimize
+  disjoint factors separately.
+
+- Default to IIS-guided relaxation of explicit assumptions in infeasible
+  subsamples. Keep the full sample intact, report every retry and count
+  unresolved draws against both confidence tails. Set
+  `failure_policy="discard"` to skip repair and exclude failed draws.
+
+- Add opt-in `kl_subsampling` for a single discrete sample with a
+  Guo–Richardson screen, minimum-KL repair and joint endpoint calibration.
+
+- Select Clarabel automatically for affine projections and retain SCIP for
+  nonlinear models and inconclusive solves. Add joint asymptotic multinomial
+  likelihood projection with `projection_method="kl"` and include Clarabel in
+  the inference extra.
+
+- Add opt-in Clopper–Pearson projection for raw observational and
+  interventional data. Share a simultaneous error budget across all samples
+  and normalize pooled experimental data within each assignment arm.
+
+- Correct recentered subsampling for draws without replacement by default.
+  Use `finite_population_correction=False` to reproduce the previous scaling.
+  Report the realized sample sizes and multiplier with the intervals.
 
 - Add JSON reports for numerical and symbolic bounds, input checksums,
   complexity inspection and recovery guidance. Include a research skill
@@ -71,7 +113,7 @@
 - Add regressions comparing overlapping-latent IV, ordinary IV, Robins–Manski,
   and common-confounder bounds for `P(Y(D=1)=1)`, including primal/dual checks.
 
-## 0.1.0rc1 — release candidate (unpublished)
+## 0.1.0rc1 — TestPyPI release candidate
 
 This candidate collects the architecture, correctness, performance, and
 distribution changes since 0.0.2. See the [migration guide](docs/migration-0.1.md)

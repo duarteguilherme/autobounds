@@ -1,9 +1,12 @@
 """InferenceWorkflow: algorithms operating on an explicit owning problem."""
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import warnings
 import numpy as np
 import pandas as pd
 from ..Bounder import Bounder
+from .iis_subsampling import DECLARATIONS, retry_bounds, usable
+from .subsampling import print_subsampling_info, recentered_scale, subsampling_info
 
 
 class InferenceWorkflow:
@@ -278,20 +281,33 @@ class InferenceWorkflow:
         return_subsample_df=False,
     ):
         context = self.problem
-        from ..Bounder import Bounder
-
-        res, rep_n_total, rep_m_total, rep_subsample_df = context._solve_from_operation_log(
-            replay_context=replay_context,
-            maxtime=maxtime,
-            theta=theta,
-            verbose_optimizer=verbose_optimizer,
-            limits=limits,
-            subsample=True,
-            subsample_rate=subsample_rate,
-            subsample_size=subsample_size,
-            rep_seed=int(rep_seed),
+        options = dict(
+            maxtime=maxtime, theta=theta, verbose_optimizer=verbose_optimizer,
+            limits=limits, subsample=True, subsample_rate=subsample_rate,
+            subsample_size=subsample_size, rep_seed=int(rep_seed),
             return_subsample_df=return_subsample_df,
         )
+        res, rep_n_total, rep_m_total, rep_subsample_df = context._solve_from_operation_log(
+            replay_context=replay_context, **options)
+        if "iis_reports" in replay_context and not usable(res):
+            reports = []
+            declarations = [step for step in context._operation_log
+                            if step["method"] in DECLARATIONS]
+            if declarations:
+                def retry(bounder, stratum=None):
+                    report = {"dropped": [], "conflicts": []}
+                    if stratum is not None:
+                        report["stratum"] = stratum
+                    reports.append(report)
+                    return retry_bounds(bounder, declarations, limits, maxtime, report)
+
+                # Restart from the same RNG seed, without cached exclusions.
+                clean = context._replay_workflow._prepare_replay_context(exclude=DECLARATIONS)
+                clean["retry"] = retry
+                res, _, _, _ = context._solve_from_operation_log(replay_context=clean, **options)
+            replay_context["iis_reports"].append({
+                "seed": int(rep_seed), "resolved": usable(res), "solves": reports,
+            })
         out = (
             float(res["point lb dual"]),
             float(res["point ub dual"]),
@@ -313,6 +329,7 @@ class InferenceWorkflow:
         verbose_optimizer,
         limits,
         return_dgps=False,
+        retry=None,
     ):
         context = self.problem
         if raw_df is None or raw_df.shape[0] == 0:
@@ -336,15 +353,19 @@ class InferenceWorkflow:
             w = float(gdf.shape[0]) / total_n
             strata_bounder = base_bounder._copy_for_replay()
             strata_bounder.load_data(raw=gdf.drop(columns=covariates).reset_index(drop=True), cond=cond)
-            out = strata_bounder.solve(
-                ci=False,
-                maxtime=maxtime,
-                theta=theta,
-                verbose_optimizer=verbose_optimizer,
-                verbose_result=False,
-                limits=limits,
-                return_dgps=return_dgps,
-            )
+            if retry is not None:
+                stratum = {col: gdf.iloc[0][col] for col in covariates}
+                out = retry(strata_bounder, stratum)
+            else:
+                out = strata_bounder.solve(
+                    ci=False,
+                    maxtime=maxtime,
+                    theta=theta,
+                    verbose_optimizer=verbose_optimizer,
+                    verbose_result=False,
+                    limits=limits,
+                    return_dgps=return_dgps,
+                )
             point_lb_dual += float(out["point lb dual"]) * w
             point_ub_dual += float(out["point ub dual"]) * w
             point_lb_primal += float(out["point lb primal"]) * w
@@ -384,6 +405,9 @@ class InferenceWorkflow:
         if len(args) > 0:
             raise ValueError("Use keyword arguments when ci=True in causalProblem.solve().")
 
+        policy = kwargs.pop("failure_policy", "iis")
+        if policy not in ("iis", "discard"):
+            raise ValueError("failure_policy must be 'iis' or 'discard'")
         nsamples = int(kwargs.pop("nsamples", 1000))
         progress = bool(kwargs.pop("progress", False))
         return_rep_seeds = bool(kwargs.pop("return_rep_seeds", False))
@@ -399,12 +423,33 @@ class InferenceWorkflow:
         ci_workers = int(kwargs.pop("ci_workers", kwargs.pop("executions", 1)))
         if ci_workers < 1:
             raise ValueError("ci_workers must be >= 1")
+        correct = kwargs.pop("finite_population_correction", True)
+        if not isinstance(correct, (bool, np.bool_)):
+            raise ValueError("finite_population_correction must be a boolean")
         ci_method = kwargs.pop("ci_method", "recentered_subsampling")
         if ci_method != "recentered_subsampling":
             raise ValueError(
-                "Unsupported ci_method. Only 'recentered_subsampling' is available."
+                "Unsupported ci_method. Choose 'auto', 'directional_delta', 'vertex_delta', "
+                "'recentered_subsampling', 'kl_subsampling' or 'projection'."
             )
         replay_context = context._prepare_replay_context()
+        # Reject degenerate draws before starting potentially expensive solves.
+        for step in replay_context["replay_steps"]:
+            if step["method"] not in {"read_data", "load_data"}:
+                continue
+            raw = step["kwargs"].get("raw")
+            if raw is None:
+                continue
+            n = len(raw)
+            b = context._resolve_subsample_size(n, subsample_rate, subsample_size)
+            covariates = step["kwargs"].get("covariates")
+            if (correct and step["method"] == "read_data" and covariates is not None
+                    and len(covariates) and len(raw.drop_duplicates(subset=covariates)) == n):
+                raise ValueError(
+                    "Every covariate stratum contains only one row. Preserving "
+                    "all strata leaves no subsampling variation."
+                )
+            recentered_scale(n, b, finite_population_correction=correct)
 
         point_result, _, _, _ = context._solve_from_operation_log(
             replay_context=replay_context,
@@ -425,6 +470,19 @@ class InferenceWorkflow:
         if len(context._operation_log) == 0:
             raise ValueError("No recorded operations available for subsampling CI.")
 
+        if not usable(point_result):
+            raise RuntimeError("Full sample has no usable bounds. No assumptions were relaxed.")
+        reports = []
+        if policy == "iis":
+            replay_context["iis_reports"] = reports
+        if nsamples < 1:
+            raise ValueError("nsamples must be positive")
+        info = subsampling_info(ci_method, correct, policy, nsamples)
+        if "_symbolic_fallback" in kwargs:
+            info["symbolic_fallback"] = kwargs["_symbolic_fallback"]
+        if verbose_result:
+            print_subsampling_info(info)
+
         lb_samples, ub_samples = [], []
         subsample_dfs = []
         n_eff_total = 0
@@ -439,7 +497,7 @@ class InferenceWorkflow:
                 print(f"CI subsampling {done}/{nsamples} ({pct}%)", flush=True)
 
         if rep_seeds is None:
-            rep_seeds = np.random.default_rng().integers(0, 2**32 - 1, size=nsamples)
+            rep_seeds = np.random.default_rng(kwargs.get("seed")).integers(0, 2**32 - 1, size=nsamples)
         else:
             rep_seeds = np.asarray(rep_seeds, dtype=np.int64)
             if rep_seeds.ndim != 1:
@@ -510,8 +568,9 @@ class InferenceWorkflow:
 
         lb_arr = np.asarray(lb_samples, dtype=float)
         ub_arr = np.asarray(ub_samples, dtype=float)
-        valid = (~np.isnan(lb_arr)) & (~np.isnan(ub_arr))
-        if valid.sum() == 0:
+        valid = np.isfinite(lb_arr) & np.isfinite(ub_arr) & (lb_arr <= ub_arr + 1e-7)
+        unresolved = int((~valid).sum())
+        if not valid.any() and policy == "discard":
             raise RuntimeError("All subsampling CI replications returned NaN.")
         lb_arr = lb_arr[valid]
         ub_arr = ub_arr[valid]
@@ -523,23 +582,59 @@ class InferenceWorkflow:
             )
         theta_n_lb = float(point_result["point lb dual"])
         theta_n_ub = float(point_result["point ub dual"])
-        t_lb = np.sqrt(m_eff_total) * (lb_arr - theta_n_lb)
-        t_ub = np.sqrt(m_eff_total) * (ub_arr - theta_n_ub)
+        # Use realized row counts, including any stratified allocation rounding.
+        scale = recentered_scale(n_eff_total, m_eff_total, finite_population_correction=correct)
+        t_lb = scale * (lb_arr - theta_n_lb)
+        t_ub = scale * (ub_arr - theta_n_ub)
         sqrt_n = np.sqrt(n_eff_total)
-        q_lb_025, q_lb_975 = np.quantile(t_lb, [0.025, 0.975])
-        q_lb_01, q_lb_99 = np.quantile(t_lb, [0.01, 0.99])
-        q_ub_025, q_ub_975 = np.quantile(t_ub, [0.025, 0.975])
-        q_ub_01, q_ub_99 = np.quantile(t_ub, [0.01, 0.99])
-        ci_out = {
-            # Lower endpoint of CI for lower bound (95% and 98% two-sided analogs).
-            "2.5% lb bounds": float(theta_n_lb - q_lb_975 / sqrt_n),
-            "1% lb bounds": float(theta_n_lb - q_lb_99 / sqrt_n),
-            # Upper endpoint of CI for upper bound.
-            "97.5% ub bounds": float(theta_n_ub - q_ub_025 / sqrt_n),
-            "99% ub bounds": float(theta_n_ub - q_ub_01 / sqrt_n),
-        }
+
+        def inward_tail(errors, percent):
+            if policy == "iis" and unresolved:
+                # Missing draws occupy the largest ranks, including at ties.
+                rank = nsamples - nsamples * percent // 1000
+                if rank > len(errors):
+                    return np.inf
+                return np.partition(errors, rank - 1)[rank - 1]
+            return np.quantile(errors, 1 - percent / 1000)
+
+        ate = any(step["method"] == "set_ate" for step in context._operation_log)
+        ci_out = {}
+        for tail, low, high in ((25, "2.5%", "97.5%"), (10, "1%", "99%")):
+            lower = theta_n_lb - inward_tail(t_lb, tail) / sqrt_n
+            upper = theta_n_ub + inward_tail(-t_ub, tail) / sqrt_n
+            if np.isneginf(lower):
+                lower = limits[0] if limits[0] is not None else (-1 if ate else -np.inf)
+            if np.isposinf(upper):
+                upper = limits[1] if limits[1] is not None else (1 if ate else np.inf)
+            ci_out[f"{low} lb bounds"] = float(lower)
+            ci_out[f"{high} ub bounds"] = float(upper)
+        ci_out["failure_policy"] = policy
+        ci_out["unresolved_draws"] = unresolved
+        ci_out["fallback_draws"] = sum(
+            r["resolved"] and any(s["dropped"] for s in r["solves"]) for r in reports)
+        ci_out["iis_diagnostics"] = sorted(reports, key=lambda r: r["seed"])
+        ci_out["assumption_order"] = [step["method"] for step in context._operation_log
+                                      if step["method"] in DECLARATIONS]
+        ci_out["inference"] = info
+        messages = []
+        if ci_out["fallback_draws"]:
+            messages.append(
+                f"{ci_out['fallback_draws']:,} of {nsamples:,} subsamples used relaxed assumptions."
+            )
+        if unresolved:
+            action = ("counted against both confidence tails" if policy == "iis"
+                      else "discarded from the interval calculation")
+            messages.append(f"{unresolved:,} of {nsamples:,} subsamples failed and were {action}.")
+        if messages:
+            if policy == "iis":
+                messages.append("See result['iis_diagnostics'] for details.")
+            warnings.warn(" ".join(messages), UserWarning, stacklevel=4)
         ci_out["ci method"] = ci_method
         ci_out["ci workers"] = ci_workers
+        ci_out["finite population correction"] = bool(correct)
+        ci_out["sample size n"] = int(n_eff_total)
+        ci_out["subsample size b"] = int(m_eff_total)
+        ci_out["subsampling multiplier"] = float(scale / sqrt_n)
         if return_rep_seeds:
             ci_out["subsample rep seeds"] = rep_seeds.astype(int).tolist()
         if return_subsample_dfs:

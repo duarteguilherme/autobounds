@@ -1,4 +1,4 @@
-# Migrating to 0.1
+# Migrating to 1.0
 
 ## Installation
 
@@ -80,7 +80,7 @@ Public package imports remain available and load on demand. Both historical
 `autobounds.Bounder` and `autobounds.bounder` import paths remain supported.
 `autobounds.__version__` now includes prerelease suffixes and matches installed
 distribution metadata. `version_info` and the human-readable `version` remain
-available; release candidates use `releaselevel="candidate"`.
+available. Version 1.0.0 uses `releaselevel="final"` and `serial=0`.
 
 The symbolic backend handles supported linear response models. It is not a
 general nonlinear quantifier-elimination solver.

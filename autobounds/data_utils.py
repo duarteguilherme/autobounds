@@ -31,10 +31,51 @@ def generate_mn_sample(coef_sampled, X):
         return probs_sampled.reshape(-1)
 
 
-def get_summary_from_raw(datam):
+def normalize_raw_do(raw, do, sizes):
+    """Represent fixed assignments and pooled randomized arms as design columns."""
+    if raw.empty or not raw.columns.is_unique:
+        raise ValueError("Interventions require nonempty data with unique columns")
+    if isinstance(do, str) and do in raw and "=" not in do:
+        do = [do]
+    if isinstance(do, str):
+        fixed = {}
+        for item in do.split(','):
+            name, sep, value = item.strip().partition('=')
+            name = name.strip()
+            if not sep or name in fixed:
+                raise ValueError("Use do='A=0,B=1' or a list of assignment columns")
+            try:
+                fixed[name] = int(value)
+            except ValueError as exc:
+                raise ValueError("Intervention levels must be integers") from exc
+        for name, value in fixed.items():
+            if name in raw and not raw[name].eq(value).fillna(False).all():
+                raise ValueError(f"Data conflict with intervention on {name}")
+        raw = raw.assign(**fixed)
+        do = list(fixed)
+    if not isinstance(do, (list, tuple)) or len(set(do)) != len(do):
+        raise ValueError("Expected unique intervention columns")
+    if not set(raw.columns).difference(do):
+        raise ValueError("Interventions require raw observations of at least one outcome")
+    for name in do:
+        if name not in sizes or name not in raw:
+            raise ValueError(f"Unknown or missing intervention column {name}")
+        if not raw[name].isin(range(sizes[name])).all():
+            raise ValueError(f"Invalid intervention level for {name}")
+    return raw, list(do)
+
+
+def get_summary_from_raw(datam, do=None):
     """
     Gets a data set and returns a summary
     """
+    if do:
+        from fractions import Fraction
+        # The assignment mechanism is external to the causal distribution.
+        counts = datam.groupby(list(datam.columns), observed=True).size().rename('count')
+        totals = counts.groupby(level=do, observed=True).transform('sum')
+        probs = [Fraction(int(k), int(n)) for k, n in zip(counts, totals)]
+        return counts.index.to_frame(index=False).assign(prob=probs)
     nrow = datam.shape[0]
     cols = list(datam.columns)
     datam = deepcopy(datam)

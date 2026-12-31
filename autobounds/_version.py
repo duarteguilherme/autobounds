@@ -3,7 +3,7 @@ from collections import namedtuple
 import platform
 import re
 
-__version__ = "0.1.0rc1"
+__version__ = "1.0.0"
 
 VersionInfo = namedtuple("VersionInfo", "major minor micro releaselevel serial")
 _match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?", __version__)

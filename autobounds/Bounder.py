@@ -23,6 +23,7 @@ from .data_utils import (
     get_constraint_from_row,
     get_query_data_do,
     get_summary_from_raw,
+    normalize_raw_do,
 )
 
 class Bounder:
@@ -233,9 +234,10 @@ class Bounder:
         query = self.p(f'{dep}({ind}=1)=1', cond = cond) - self.p(f'{dep}({ind}=0)=1', cond = cond) 
         self.set_estimand(query)
     
-    def write_program(self):
+    def write_program(self, *, preserve_rows=False):
         """Build a program, allowing constraint inspection before setting an estimand."""
         program = Program()
+        program._preserve_rows = preserve_rows
         program._missing_estimand = self.estimand is None
         self.check_constraints()
         program.parameters = [
@@ -265,7 +267,8 @@ class Bounder:
             self.last_response_plan = {
                 "formulation": "full", "parameters": len(self.canModel.parameters)
             }
-        program.optimize_remove_numeric_lines()
+        if not preserve_rows:
+            program.optimize_remove_numeric_lines()
         return program
         
     def add_parameter(self, param_name):
@@ -415,7 +418,9 @@ class Bounder:
             if raw is not None:
                 data = raw
                 datam = data if isinstance(data, pd.DataFrame) else pd.read_csv(data)
-                datam = get_summary_from_raw(datam) 
+                if do:
+                    datam, do = normalize_raw_do(datam, do, self.number_values)
+                datam = get_summary_from_raw(datam, do=do)
             else:
                 raise Exception("Data was not introduced!")
         rows = None
