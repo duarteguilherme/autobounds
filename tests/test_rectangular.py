@@ -177,7 +177,8 @@ def test_all_three_node_binary_projections_against_direct_simulation():
                 graph.add_e(u, b)
                 graph.set_u(u)
         graph.get_top_order()
-        model = Bounder(graph)
+        # The simulation oracle needs the complete list of response types.
+        model = Bounder(graph, response_formulation="full")
         groups = model.Parser.c_parameters
         # Positive test law on the product of district simplexes. This
         # check concerns the data equations alone, before extra restrictions.
@@ -194,6 +195,11 @@ def test_all_three_node_binary_projections_against_direct_simulation():
                 values[node] = int(functions[node][index])
             outcomes[state] = values
 
+        positions = {
+            (v, key): i
+            for v in "ABC"
+            for i, key in enumerate(product(range(2), repeat=len(graph.find_parents_no_u(v))))
+        }
         for width in (1, 2, 3):
             for columns in combinations("ABC", width):
                 cells = defaultdict(list)
@@ -213,10 +219,35 @@ def test_all_three_node_binary_projections_against_direct_simulation():
                     assert problem.last_formulation == "joint"
                     continue
                 assert problem.last_formulation == "rectangular"
-                assert all(q[name] == value for name, value in problem.unconf_first_nodes)
-                strict = Bounder(graph)
+
+                def mass(name):
+                    if name in q:
+                        return q[name]
+                    # Evaluate an automatically selected marginal using the
+                    # original response distribution, independently of SCIP.
+                    event = problem.Parser._decode(name)
+                    node = next(iter(event))[0]
+                    total = Fraction(0)
+                    for block in groups[problem.Parser.owner[node]]:
+                        funcs = {v[0]: v[1:] for v in block.split(".")}
+                        if all(int(funcs[v][positions[v, key]]) == y
+                               for (v, key), y in event.items()):
+                            total += q[block]
+                    return total
+
+                assert all(mass(name) == value for name, value in problem.unconf_first_nodes)
+                strict = Bounder(graph, response_formulation="full")
                 strict.load_data(data, formulation="rectangular")
                 for row in strict.constraints + problem.constraints:
-                    assert sum(c * (1 if name == '1' else q[name])
+                    assert sum(c * (1 if name == '1' else mass(name))
                                for c, (name,) in row[:-1]) == 0
     assert counts == {True: 383, False: 65}
+
+
+def test_marginal_napkin_identifies_effect_with_linked_event_probabilities():
+    graph, data, reference = fixture(napkin)
+    problem = Bounder(graph, response_formulation="marginal")
+    problem.load_data(data)
+    problem.set_ate("X", "Y")
+    assert problem.response_formulation == "marginal"
+    check_bounds(problem, reference, reference)

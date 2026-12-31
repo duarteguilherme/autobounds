@@ -1,0 +1,71 @@
+{
+  "scenario": "direct",
+  "edges": "Z -> X, X -> Y, U -> X, U -> Y, Z -> Y",
+  "latent": "U",
+  "domains": {
+    "Z": 2,
+    "X": 2,
+    "Y": 2
+  },
+  "population": "Population represented by the joint distribution in iv.csv",
+  "estimand": "P(Y=1 | do(X=1)) - P(Y=1 | do(X=0))",
+  "zero_event": null,
+  "full_complexity": {
+    "functions": {
+      "X": 4,
+      "Y": 16,
+      "Z": 2
+    },
+    "components": {
+      "Z": 2,
+      "X,Y": 64
+    },
+    "total_parameters": 66
+  },
+  "data_formulation": "rectangular",
+  "solver": {
+    "verbose": false,
+    "maxtime": 60,
+    "theta": -1
+  },
+  "tolerance": 1e-05,
+  "input": "iv.csv",
+  "input_sha256": "b82c859736bf26d404dbc2c37df83e573675a36df1abec01b8b622d1675e9136",
+  "script_sha256": "65644dfa3e413062d898d056877ea7c76ce7adb18be6c8ebbcec1f5746b27099",
+  "python": "3.13.5",
+  "versions": {
+    "autobounds": "0.0.2",
+    "pyscipopt": "6.4.0",
+    "pandas": "2.3.3"
+  },
+  "response_formulation": "auto",
+  "max_parameters": 1000000,
+  "treatment_by_z": [
+    0.8498731532607074,
+    0.2541406787941818
+  ],
+  "identification": "unresolved",
+  "report": {
+    "status": "converged",
+    "lower": {
+      "primal": -0.627596,
+      "dual": -0.627596,
+      "time": 0.0,
+      "end": 1,
+      "gap": 0.0
+    },
+    "upper": {
+      "primal": 0.372404,
+      "dual": 0.372404,
+      "time": 0.0,
+      "end": 1,
+      "gap": 0.0
+    },
+    "outer": [
+      -0.627596,
+      0.372404
+    ],
+    "tolerance": 1e-05
+  },
+  "runtime_seconds": 0.7497161710052751
+}

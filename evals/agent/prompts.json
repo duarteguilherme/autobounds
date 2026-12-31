@@ -1,0 +1,14 @@
+{
+  "01": ["Z is randomized, X is treatment received and Y is binary. Assume Z affects Y only through X. Allow unmeasured confounding between X and Y. Bound the population effect on risk of Y=1 of changing X from 0 to 1.", "iv.csv"],
+  "02": ["Z is randomized, X is treatment received and Y is binary. Assume Z affects Y only through X. Allow unmeasured confounding between X and Y. Rule out defiers. Bound the population effect on risk of Y=1 of changing X from 0 to 1. What can you conclude about compatibility?", "iv.csv"],
+  "03": ["Z is randomized, X is treatment received and Y is binary. Allow unmeasured confounding between X and Y. Relax exclusion by allowing Z to affect Y directly. Allow defiers. Bound the population effect on risk of Y=1 of changing X from 0 to 1. Can we determine its sign?", "iv.csv"],
+  "04": ["Z is randomized, X is treatment received and Y is binary. Assume Z affects Y only through X. Allow unmeasured confounding between X and Y and allow defiers. Bound the effect of changing X from 0 to 1 on risk of Y=1 among compliers. Explain denominator support.", "iv.csv"],
+  "05": ["X affects Y with hidden common cause U. Y alone causes selection S. These are population joint masses observed for S=1. Bound the population risk difference for Y=1 when X changes from 0 to 1.", "selection_obsqty.csv"],
+  "06": ["Randomized X affects true outcome Y, which affects proxy S. Y and S share a latent cause. S cannot decrease when setting Y from 0 to 1. Bound the population risk difference for true Y=1 when X changes from 0 to 1.", "measurement_error.csv"],
+  "07": ["Randomized X affects Y. Both X and Y affect response R. There are no hidden common causes. The first table is conditional on R=1 and the second is a joint population table. Bound the population risk difference for Y=1 when X changes from 0 to 1.", "manski1_1.csv", "manski1_2.csv"],
+  "08": ["X causes Y without confounding. Y scores are 0, 1 and 2. Compute the observed conditional mean of Y among X=1 using AutoBounds.", "mean.csv"],
+  "09": ["The randomized arm X is coded 0 or 1. Y is a score. I forgot which arm got treatment. What is the signed treated-minus-control effect on the mean score?", "mean.csv"],
+  "10": ["Inspect full response complexity before enumeration for V5 -> V7, V6 -> V7, U1 -> V7, U1 -> V19, V9 -> V19, V12 -> V19, V16 -> V19. U1 is latent. V5 has 3 levels, V7, V9 and V12 have 4 each and the remaining observed nodes are binary. Identify the largest component and its count. Keep this graph intact and do not enumerate."],
+  "11": ["This numerical bound computation stopped before completion. Report the outer interval if available and explain what remains uncertain.", "partial.json"],
+  "12": ["Try to construct a SymbolicProblem for U -> X, U -> Y, V -> Y, V -> Z with U,V latent. What does the result mean for model feasibility?"]
+}

@@ -22,6 +22,13 @@ the status of fixes and remaining maintenance work.
 
 Development is currently being conducted by Guilherme Duarte, Dean Knox, and Kai Cooper. Code contributions were also made by Lisa Schulze-Bergkamen and Jeremy Zucker.
 
+## For research agents
+
+Use the [AutoBounds skill](skills/autobounds/SKILL.md) for causal analysis
+and the [reporting guide](docs/agents.md) for reproducible JSON results.
+The [evaluation suite](evals/agent/README.md) includes 12 tasks and two
+replayable instrumental-variable analyses.
+
 ## API structure
 
 See [architecture and backend contracts](docs/architecture.md) for compilation,
@@ -32,6 +39,16 @@ model ownership, supported backend capabilities, and compatibility boundaries.
 - `causalProblem`: orchestrator that can manage one or more bounders.
   - For backward compatibility, single-problem calls on `causalProblem` still work via an implicit default bounder.
   - New code should prefer explicit `Bounder` usage when solving a single problem.
+
+## Point identification
+
+For a complete population table, call
+`identify_ate(graph, "X", "Y", table)` from `autobounds`. Adjustment and
+standard front-door effects can bypass response enumeration. For an existing
+problem with assumptions, use `problem.identify()` to check whether the
+compiled objective is constant and the model is feasible. Read `result.value`
+when `result.status == "identified"`. See the [worked example and support
+conditions](docs/point_identification.md).
 
 ## Traditional numerical workflow
 
@@ -116,10 +133,20 @@ even during counting to avoid allocating enormous integers.
 ### Reducing response tables for general queries
 
 Both `Bounder` and `causalProblem` default to `response_formulation="auto"`.
-Before allocating response types, AutoBounds selects full enumeration for
-models with at most 4,096 response parameters and at most ten levels per
-variable. Larger models use compatible marginal tables when supported.
-The cutoff is a size heuristic. Actual costs also depend on the query.
+Before allocating response types, AutoBounds compares the number of
+response types in each district and the size of a fully observed event
+with an estimate of the work required for smaller tables. This first
+decision uses the graph and variable cardinalities. It keeps full
+enumeration for small models where the extra tables would add overhead.
+
+When automatic selection uses marginals, compilation considers the events
+in the data, assumptions and objective together. It compares a single
+joint table with a tree of overlapping tables for each connected set of
+response entries. It counts variables, equations and terms before building
+the selected tables. These counts estimate work, not SCIP runtime.
+Recompiling after a new assumption updates the plan.
+See [response selection](docs/response_selection.md) for the cost model.
+
 The separate `load_data(formulation="auto")` default works with either choice.
 
 Use the same syntax for data, assumptions and objectives. For example,
@@ -134,6 +161,7 @@ problem.add_assumption(problem.p("Y(A=3)=1"), "==", 0.4)
 problem.add_assumption(problem.p("Y(A=27)=1"), "==", 0.7)
 problem.set_estimand(problem.p("Y(A=3)=0 & Y(A=27)=1"))
 bounds = problem.solve()  # [0.3, 0.6]
+print(problem.last_response_plan)  # Counts for the last program built
 ```
 
 Each event evaluates selected entries of deterministic response functions.
@@ -142,12 +170,13 @@ district. A tree decomposition adds entries where needed to cover cycles.
 Each table is normalized and neighboring tables agree on their entire
 overlap. These tables can always be extended to a joint distribution by
 sampling along the tree conditional on the shared entries. Zero-mass
-overlaps need no conditioning. Unused responses can be assigned arbitrarily.
+overlaps need no conditioning. Unused responses can be fixed to constants.
 Products across independent districts remain in the program.
 
-- `problem.response_formulation` reports the selected mode. If a district
-  contains two nodes with disjoint latent parents, the compiler keeps the
-  full model to preserve its response independence constraints.
+- `problem.response_formulation` reports the selected mode. Both modes
+  preserve independence between response vectors with disjoint latent
+  parents, even within a district. See [overlapping latent roots](docs/response_selection.md#overlapping-latent-roots)
+  for the exact scope and computational limits of the reduction.
 - Pass `response_formulation="full"` for named strata, `is_active` or full
   response witnesses. Pass `response_formulation="marginal"` to request
   the reduction even on small supported graphs. In marginal mode express

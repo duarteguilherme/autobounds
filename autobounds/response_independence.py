@@ -5,18 +5,18 @@ with disjoint latent parents are independent, including vectors of several
 responses. These are necessary restrictions for general latent networks, not
 a complete characterization of their latent compatibility inequalities.
 """
-from itertools import combinations
 from fractions import Fraction
 
 
-def _known_sums(program):
+def _known_sums(program, event_cells=None):
     """Extract exact equalities fixing a sum, without using sampling metadata."""
     from .model import Polynomial
     sums = {}
+    variables = set(program.parameters)
     for row in program.constraints:
         if not row or row[-1] != ['==']:
             continue
-        polynomial = Polynomial.from_tokens(row[:-1], program.parameters)
+        polynomial = Polynomial.from_tokens(row[:-1], variables)
         terms = [t for t in polynomial.terms if t.variables]
         if not terms or any(len(t.variables) != 1 for t in terms):
             continue
@@ -25,62 +25,79 @@ def _known_sums(program):
             continue
         support = frozenset(t.variables[0] for t in terms)
         sums[support] = -polynomial.constant / coefficient
+        if event_cells:
+            # A sum of linked events is a cell sum only without duplicates.
+            cells = [cell for name in support for cell in event_cells.get(name, (name,))]
+            expanded = frozenset(cells)
+            if len(expanded) == len(cells):
+                sums[expanded] = sums[support]
     return sorted(sums.items(), key=lambda item: (-len(item[0]), sorted(item[0])))
 
 
-def independence_templates(canonical):
-    """Index maximal independent response blocks once, before data replay.
+def independent_blocks(dag, nodes):
+    """Return maximal pairs of blocks with disjoint latent parents.
 
-    Enumerating subsets is exponential in district size; the existing full
-    response table is already at least that large. Complete districts take a
-    fast path. Taking maximal blocks avoids adding their implied sub-blocks.
+    Every maximal right block is the intersection of the independent
+    neighborhoods of the left block. Keep distinct nonempty intersections
+    as nodes are added, then recover the maximal left block by symmetry.
     """
+    parents = {v: dag.find_parents_u(v) for v in sorted(nodes)}
+    neighbors = {v: frozenset(w for w in parents if w != v and
+                              parents[v].isdisjoint(parents[w]))
+                 for v in parents}
+    rights = set()
+    emitted = set()
+    for group in neighbors.values():
+        if not group or group in rights:
+            continue
+        # Yield large blocks immediately so a marginal scope budget can
+        # stop the search before enumerating exponentially many partitions.
+        new = {group} | {r & group for r in rights if not r.isdisjoint(group)}
+        for right in sorted(new - rights, key=sorted):
+            left = frozenset.intersection(*(neighbors[v] for v in right))
+            pair = tuple(sorted((tuple(sorted(left)), tuple(sorted(right)))))
+            if pair not in emitted:
+                emitted.add(pair)
+                yield pair
+        rights.update(new)
+
+
+def independence_table(names, cells):
+    """Index the response cells by the two independent vectors."""
+    a_values = sorted({a for a, b in cells})
+    b_values = sorted({b for a, b in cells})
+    # Normalization implies the omitted last row and column, even at zero.
+    left = tuple(tuple(name for b in b_values for name in cells[a, b])
+                 for a in a_values[:-1])
+    right = tuple(tuple(name for a in a_values for name in cells[a, b])
+                  for b in b_values[:-1])
+    joint = tuple(tuple(tuple(cells[a, b]) for b in b_values[:-1])
+                  for a in a_values[:-1])
+    return tuple(names), left, right, joint
+
+
+def independence_templates(canonical):
+    """Index maximal independent response blocks once, before data replay."""
     dag = canonical.dag
     if any(dag.find_parents(u) for u in dag.U):
         raise ValueError('Response independence requires root latent variables.')
-    parents = {v: dag.find_parents_u(v) for v in dag.V}
     owner = {token: v for v, tokens in canonical.iso_params.items()
              for token in tokens}
     templates = []
     for component in canonical.c_comp:
-        nodes = tuple(sorted(component))
-        independent = {v: {w for w in nodes if w != v
-                           and not parents[v].intersection(parents[w])}
-                       for v in nodes}
-        if not any(independent.values()):
+        partitions = sorted(independent_blocks(dag, component))
+        if not partitions:
             continue
-        partitions = set()
-        for size in range(1, len(nodes)):
-            for subset in combinations(nodes, size):
-                right = set.intersection(*(independent[v] for v in subset))
-                if not right:
-                    continue
-                left = set.intersection(*(independent[v] for v in right))
-                partitions.add(tuple(sorted((tuple(sorted(left)),
-                                             tuple(sorted(right))))))
         rows = [(name, {owner[t]: t for t in name.split('.')})
                 for name in canonical.parameters
                 if owner[name.split('.')[0]] in component]
-        for left, right in sorted(partitions):
+        for left, right in partitions:
             cells = {}
             for name, tokens in rows:
                 a = tuple(tokens[v] for v in left)
                 b = tuple(tokens[v] for v in right)
                 cells.setdefault((a, b), []).append(name)
-            a_values = sorted({a for a, b in cells})
-            b_values = sorted({b for a, b in cells})
-            if len(a_values) == 1 or len(b_values) == 1:
-                continue
-            # Normalization implies the omitted last row and column, including
-            # on zero-probability boundaries. No division is used.
-            left_sums = tuple(tuple(name for b in b_values for name in cells[a, b])
-                              for a in a_values[:-1])
-            right_sums = tuple(tuple(name for a in a_values for name in cells[a, b])
-                               for b in b_values[:-1])
-            joint = tuple(tuple(tuple(cells[a, b]) for b in b_values[:-1])
-                          for a in a_values[:-1])
-            templates.append((tuple(name for name, _ in rows),
-                              left_sums, right_sums, joint))
+            templates.append(independence_table((name for name, _ in rows), cells))
     return tuple(templates)
 
 
@@ -123,7 +140,7 @@ def _projected_independences(program, component, left, right, known_sums):
             program.constraints.append(row + [['==']])
 
 
-def append_independences(program, templates, excluded, *, project=False):
+def append_independences(program, templates, excluded, *, project=False, event_cells=None):
     """Add marginal definitions and only (r-1)(c-1) product equations.
 
     Auxiliary marginals prevent expansion of products of large sums. Reuse
@@ -133,7 +150,7 @@ def append_independences(program, templates, excluded, *, project=False):
     used = set(program.parameters)
     marginals = {}
     normalized = set()
-    known_sums = _known_sums(program) if templates else ()
+    known_sums = _known_sums(program, event_cells) if templates else ()
 
     def active(names):
         return tuple(sorted(n for n in names if n not in excluded))

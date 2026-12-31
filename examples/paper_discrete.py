@@ -83,22 +83,12 @@ def run_example(name, time_limit=60, gap=1e-5):
     """Solve one declaration, retaining infeasibility and unfinished bounds."""
     program = build_problem(name).write_program()
     program.run_scip(verbose=False, maxtime=time_limit, theta=gap, limits=(-1, 1))
-    result = program.last_result
-    endpoints = [result.lower, result.upper]
-    if all(endpoint.end == 0 for endpoint in endpoints):
-        status = 'infeasible'
-    elif all(endpoint.primal is not None and endpoint.dual is not None
-             and math.isfinite(endpoint.primal) and math.isfinite(endpoint.dual)
-             and abs(endpoint.primal - endpoint.dual) <= gap for endpoint in endpoints):
-        status = 'converged'
-    else:
-        status = 'unfinished'
-    def endpoint_dict(endpoint):
-        return {key: value if math.isfinite(value) else None
-                for key, value in endpoint.to_dict().items()}
-
-    return {'example': name, 'status': status,
-            'lower': endpoint_dict(result.lower), 'upper': endpoint_dict(result.upper)}
+    report = program.last_result.report(tolerance=gap)
+    # Keep the paper runner's original endpoint fields and missing-key convention.
+    return {"example": name, "status": report["status"], **{
+        side: {key: report[side][key] for key in getattr(program.last_result, side).to_dict()}
+        for side in ("lower", "upper")
+    }}
 
 
 def main():

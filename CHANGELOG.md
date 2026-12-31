@@ -2,12 +2,22 @@
 
 ## Unreleased
 
+- Add JSON reports for numerical and symbolic bounds, input checksums,
+  complexity inspection and recovery guidance. Include a research skill
+  and an agent evaluation harness.
+
+- Add opt-in `identify_ate` and `Bounder.identify()` shortcuts with support
+  checks, feasibility verification and optional numerical bounds.
+
 - Default `Bounder` and `causalProblem` to `response_formulation="auto"`.
-  Use marginal tables above 4,096 response parameters or ten levels per
-  variable where supported. Use `"full"` to access named strata.
+  Estimate response enumeration and joint event costs per graph. Compare
+  table and equation sizes for the actual events during compilation.
+  Inspect `last_response_plan` after compilation. Use `"full"` for named strata.
   Compile ordinary queries, data and assumptions into
-  compatible response tables using a tree decomposition. Retain full
-  enumeration for graphs with within-district independence constraints.
+  compatible response tables using a tree decomposition.
+- Support overlapping latent roots in marginal mode. Preserve the full
+  model's within-district independence equations on the response entries
+  used by the query, assumptions and data.
 
 - Match shared response types directly across counterfactual worlds.
   Reuse frequently parsed events in a bounded per-parser cache.

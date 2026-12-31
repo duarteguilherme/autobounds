@@ -12,15 +12,18 @@ OVERLAPPING = 'Z -> D, D -> Y, U -> D, U -> Y, U2 -> Z, U2 -> D'
 CONFOUNDED = 'Z -> D, D -> Y, U -> Z, U -> D, U -> Y'
 
 
-def make_problem(edges=OVERLAPPING, unob='U,U2'):
-    return Bounder(DAG(edges, unob=unob))
+def make_problem(edges=OVERLAPPING, unob='U,U2', mode='auto'):
+    return Bounder(DAG(edges, unob=unob), response_formulation=mode)
 
 
 def solve_fixture(table, weights, *, confounded=False, conditional=False,
-                  ordinary_iv=False):
-    problem = make_problem(CONFOUNDED, 'U') if confounded else make_problem()
+                  ordinary_iv=False, mode="auto"):
     if ordinary_iv:
-        problem = make_problem('Z -> D, D -> Y, U -> D, U -> Y', 'U')
+        problem = make_problem('Z -> D, D -> Y, U -> D, U -> Y', 'U', mode)
+    elif confounded:
+        problem = make_problem(CONFOUNDED, 'U', mode)
+    else:
+        problem = make_problem(mode=mode)
     data = pd.DataFrame([
         (z, d, y, table[z][2*d+y] * (1 if conditional else weights[z]))
         for z, d, y in product(range(2), repeat=3)
@@ -80,6 +83,7 @@ def test_overlapping_latents_against_robins_manski_and_confounding(table, weight
                   1-sum(w*row[2] for w, row in zip(weights, table)))
     assert expected == pytest.approx(outcome_independence_oracle(table, weights))
     assert_bounds(solve_fixture(table, weights), expected)
+    assert_bounds(solve_fixture(table, weights, mode="marginal"), expected)
     assert_bounds(solve_fixture(table, weights, ordinary_iv=True), expected)
     assert_bounds(solve_fixture(table, weights, confounded=True), confounded)
     assert confounded[0] < expected[0] <= expected[1] < confounded[1]
@@ -150,7 +154,7 @@ def test_conditional_data_alone_does_not_linearize_unknown_prevalence():
         (z, d, y, table[z][2*d+y])
         for z, d, y in product(range(2), repeat=3)
     ], columns=['Z', 'D', 'Y', 'prob']), cond=['Z'])
-    problem.set_estimand(problem.p('Y(D=1)=1'))
+    problem.set_estimand(problem.p('Z=1&Y(D=0)=1&Y(D=1)=1'))
     assert sum(c.expression.degree == 2 for c in problem.compile().constraints) == 3
 
 
@@ -208,9 +212,11 @@ def test_nonuniform_independent_latent_generators_remain_feasible():
     assert all(c.expression.evaluate(values) == 0 for c in program.compile().constraints)
 
 
-def test_nonbinary_instrument_uses_reduced_constraint_basis():
-    problem = Bounder(DAG(OVERLAPPING, unob='U,U2'), number_values={'Z': 3})
-    problem.set_estimand(problem.p('Y(D=1)=1'))
+@pytest.mark.parametrize("mode", ["full", "auto", "marginal"])
+def test_nonbinary_instrument_uses_reduced_constraint_basis(mode):
+    problem = Bounder(DAG(OVERLAPPING, unob='U,U2'), number_values={'Z': 3},
+                      response_formulation=mode)
+    problem.set_estimand(problem.p('Z=1&Y(D=0)=1&Y(D=1)=1'))
     assert sum(c.expression.degree == 2 for c in problem.compile().constraints) == 6
 
 
@@ -230,3 +236,31 @@ def test_replay_reuses_templates_but_recomputes_known_marginals():
     replay.load_data(pd.DataFrame({'Z': [0, 1], 'prob': [.25, .75]}))
     assert all(c.expression.degree <= 1 for c in replay.compile().constraints)
     assert any(c.expression.degree == 2 for c in problem.compile().constraints)
+
+
+def test_maximal_blocks_agree_with_exhaustive_subsets():
+    """Check graph logic independently of the shared full and marginal code."""
+    from itertools import combinations
+    from random import Random
+
+    from autobounds.response_independence import independent_blocks
+
+    rng = Random(3)
+    nodes = "ABCDEF"
+    for _ in range(30):
+        parents = {v: {u for u in "UVWXY" if rng.random() < .4} or {"U"}
+                   for v in nodes}
+        edges = [f"{u} -> {v}" for v in nodes for u in sorted(parents[v])]
+        roots = sorted(set.union(*parents.values()))
+        graph = DAG(", ".join(edges), unob=",".join(roots))
+        expected = set()
+        for size in range(1, len(nodes)):
+            for left in combinations(nodes, size):
+                used = set.union(*(parents[v] for v in left))
+                right = tuple(v for v in nodes if parents[v].isdisjoint(used))
+                if not right:
+                    continue
+                other = set.union(*(parents[v] for v in right))
+                if all(v in left or not parents[v].isdisjoint(other) for v in nodes):
+                    expected.add(tuple(sorted((left, right))))
+        assert sorted(independent_blocks(graph, nodes)) == sorted(expected)

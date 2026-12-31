@@ -1,0 +1,26 @@
+{
+  "estimand": "P(Y=1 | do(X=1)) - P(Y=1 | do(X=0))",
+  "treatment_rates_by_z": {
+    "0": 0.8498731532607074,
+    "1": 0.2541406787941818
+  },
+  "exclusion": {
+    "status": "optimal",
+    "lower": -0.550238751147587,
+    "upper": -0.145971225614113
+  },
+  "no_defiers": {
+    "assumption": "X(1) >= X(0)",
+    "status": "infeasible",
+    "lower": null,
+    "upper": null,
+    "reason": "Treatment uptake falls with Z, contradicting randomization plus nondecreasing uptake.",
+    "minimum_defier_share_from_uptake": 0.5957324744665257
+  },
+  "direct_effect_without_monotonicity": {
+    "status": "optimal",
+    "lower": -0.627596,
+    "upper": 0.372404
+  },
+  "conclusion": "Exclusion implies a reduction in risk. No defiers is incompatible with these probabilities. Allowing a direct effect leaves the sign undetermined."
+}

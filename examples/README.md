@@ -13,12 +13,33 @@ Run this command from the repository root after installing the package. See the
 [paper example guide](../docs/paper_examples.md) for graphs, assumptions,
 expected bounds, input provenance, and interpretation of unfinished solves.
 
+## Point identification
+
+Run `python -m examples.point_identification` for adjustment, front-door
+and napkin effects. See [point identification](../docs/point_identification.md)
+for support checks, assumptions and the optional numerical fallback.
+
 ## Rectangular data constraints
 
 Run `python examples/rectangular_identification.py` from the repository root
 for exact reference calculations and SCIP checks of adjustment, front-door
 and napkin effects. Run `python -m examples.benchmark_formulations` for
 a paired comparison of automatic selection and explicit joint equations. See the [method and its limits](../docs/rectangular.md).
+
+## Benchmarking automatic response selection
+
+Run `python -m examples.benchmark_response_selection` to compare the median
+time to build and solve each problem with automatic selection, explicit
+full enumeration and explicit marginal tables. The [selection guide](../docs/response_selection.md)
+explains the size estimates and parameter budget.
+
+## Validating marginal response tables
+
+Run `python -m examples.validate_marginals --cases 3000 --jobs 4` to
+compare both response formulations on generated models. Add `--include-auto`
+to check automatic selection against both. See the
+[validation report](../docs/marginal_validation.md) for diagnostic retries,
+seed replay, exact checks and the cases that timed out.
 
 ## Mediation with five mediator levels
 

@@ -27,6 +27,23 @@ class SymbolicBounds:
     method: str = "exact_cdd_hull"
     compatibility_inequalities: tuple = ()
 
+    def report(self):
+        """Export exact expressions as text, leaving compatibility unevaluated."""
+        return {
+            "status": "symbolic", "method": self.method,
+            "complete": self.complete, "sharp": self.sharp,
+            "symbols": list(map(str, self.symbols)),
+            "lower": list(map(str, self.lower_expressions)),
+            "upper": list(map(str, self.upper_expressions)),
+            "compatibility": {
+                "equalities": list(map(str, self.compatibility_equalities)),
+                "inequalities": list(map(str, self.compatibility_inequalities)),
+                "require_lower_le_upper": True,
+            },
+            "lower_certificates": [list(map(str, c)) for c in self.lower_certificates],
+            "upper_certificates": [list(map(str, c)) for c in self.upper_certificates],
+        }
+
     @cached_property
     def lower(self):
         return sp.Max(*self.lower_expressions)

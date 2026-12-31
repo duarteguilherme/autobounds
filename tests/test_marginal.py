@@ -116,11 +116,40 @@ def test_budget_applies_at_compilation_and_unused_queries_do_not_count():
         p.compile()
 
 
-def test_disjoint_latent_parents_retain_full_independences():
+@pytest.mark.parametrize("mode", ["full", "marginal"])
+def test_independence_across_scopes_connected_only_through_bridge(mode):
     graph = DAG("U -> A, U -> B, V -> B, V -> C", unob="U,V")
-    p = Bounder(graph, response_formulation="marginal")
-    assert p.response_formulation == "full"
-    assert p._independence_templates
+    p = Bounder(graph, response_formulation=mode)
+    assert p.response_formulation == mode
+    p.add_assumption(p.p("A=1"), "==", .5)
+    for i in range(2):
+        p.set_p_to_zero(p.p(f"A={i}&B={1-i}"))
+    p.set_estimand(p.p("C=1"))
+    assert solve(p) == pytest.approx([0, 1])
+    # A=B=C with nonconstant A violates independence, even though
+    # no single event refers to both A and C.
+    for i in range(2):
+        p.set_p_to_zero(p.p(f"B={i}&C={1-i}"))
+    assert solve(p) is None
+
+
+@pytest.mark.parametrize("mode", ["full", "marginal"])
+@pytest.mark.parametrize("cross_world", [True, False])
+def test_pairwise_independent_parity_violates_vector_independence(mode, cross_world):
+    edges = "U -> A, U -> B, V -> B, V -> C"
+    if cross_world:
+        graph = DAG(edges + ", X -> A", unob="U,V")
+        first, second = "A(X=0)", "A(X=1)"
+    else:
+        graph = DAG(edges + ", U -> D", unob="U,V")
+        first, second = "A", "D"
+    p = Bounder(graph, response_formulation=mode)
+    for i, j in product(range(2), repeat=2):
+        pair = f"{first}={i}&{second}={j}"
+        p.add_assumption(p.p(pair), "==", .25)
+        p.set_p_to_zero(p.p(f"{pair}&C={1-(i ^ j)}"))
+    p.set_estimand(p.p("C=1"))
+    assert solve(p) is None
 
 
 def test_reuse_query_on_fresh_bounder_without_shared_state():
@@ -163,9 +192,23 @@ def test_auto_keeps_small_models_and_reselects_for_children():
 
 def test_auto_retains_independence_constraints_above_cutoff():
     graph = DAG("U -> A, U -> B, V -> B, V -> C, X -> A", unob="U,V")
-    p = Bounder(graph, {"X": 10})
-    assert p.response_formulation == "full"
-    assert p._independence_templates
+    p = Bounder(graph, {"X": 40}, max_parameters=10)
+    assert p.response_formulation == "marginal"
+    p.add_assumption(p.p("A(X=39)=1"), "==", .5)
+    p.add_assumption(p.p("C=1"), "==", .5)
+    p.set_estimand(p.p("A(X=39)=1&C=1"))
+    assert solve(p) == pytest.approx([.25, .25])
+    assert p.last_response_plan["cells"] == 4
+
+
+def test_independent_vector_budget_checked_before_materialization():
+    graph = DAG("U -> A, U -> B, V -> B, V -> C, X -> A", unob="U,V")
+    p = Bounder(graph, {"X": 40}, max_parameters=1000)
+    for i in range(40):
+        p.add_assumption(p.p(f"A(X={i})=1&B=1"), "<=", .5)
+    p.set_estimand(p.p("B=1&C=1"))
+    with pytest.raises(ValueError, match="Response scope exceeds max_parameters"):
+        p.compile()
 
 
 def test_auto_can_skip_even_unrepresentably_large_full_counts():
@@ -174,3 +217,15 @@ def test_auto_can_skip_even_unrepresentably_large_full_counts():
     assert p.response_formulation == "marginal"
     p.set_estimand(p.p("Y(A=32,B=57)=1"))
     assert solve(p) == pytest.approx([0, 1])
+
+
+def test_many_independent_leaves_stop_at_scope_budget():
+    roots = [f"U{i}" for i in range(35)]
+    edges = [f"{u} -> B, {u} -> A{i}" for i, u in enumerate(roots)]
+    graph = DAG(", ".join(edges), unob=",".join(roots))
+    p = Bounder(graph, max_parameters=1000)
+    for i in range(len(roots)):
+        p.add_assumption(p.p(f"A{i}=1&B=1"), "<=", .5)
+    p.set_estimand(p.p("B=1"))
+    with pytest.raises(ValueError, match="Response scope exceeds max_parameters"):
+        p.compile()

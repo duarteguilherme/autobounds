@@ -60,6 +60,10 @@ def main():
                             name for name in names if not name.endswith('.py')])
         shutil.copytree(root / 'examples' / 'paper_discrete_data',
                         suite / 'examples' / 'paper_discrete_data')
+        # The reporting tests stage agent tasks using repository fixtures.
+        for directory in ('evals/agent', 'skills/autobounds'):
+            shutil.copytree(root / directory, suite / directory,
+                            ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         shutil.copy2(root / 'pyproject.toml', suite / 'pyproject.toml')
         check = (
             'import sys; from pathlib import Path; import autobounds; '

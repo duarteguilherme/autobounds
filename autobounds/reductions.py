@@ -122,14 +122,18 @@ class ReductionResult:
         return {'before': counts(self.original), 'after': counts(self.model),
                 'is_linear': self.model.is_linear, 'steps': self.steps}
 
-    def restore_solution(self, values):
-        restored = self.model.restore_solution(values)
+    def restore_solution(self, values, *, exact=False):
+        """Restore eliminated coordinates, optionally retaining rational arithmetic."""
+        restored = ({**values, **self.model.eliminated_values} if exact
+                    else self.model.restore_solution(values))
         for rule in reversed(self.reconstruction):
             denominator = rule.denominator.evaluate(restored)
             if denominator == 0:
                 raise ValueError('Cannot reconstruct a solution with zero scale')
-            restored[rule.name] = float(rule.numerator.evaluate(restored)/denominator)
-        restored = self.original.restore_solution(restored)
+            value = rule.numerator.evaluate(restored) / denominator
+            restored[rule.name] = value if exact else float(value)
+        restored = ({**restored, **self.original.eliminated_values} if exact
+                    else self.original.restore_solution(restored))
         names = {v.name for v in self.original.variables + self.original.zero_variables}
         return {name: restored[name] for name in names}
 

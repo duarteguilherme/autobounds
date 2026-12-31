@@ -1,0 +1,14 @@
+{
+  "01": ["converged", [-0.5502,-0.1460], "iv_standard_ate", "Population ATE under exclusion, no monotonicity. Negative."],
+  "02": ["infeasible", null, "iv_monotone_ate", "Same ATE with P(X(0)=1,X(1)=0)=0. Conflict, no interval."],
+  "03": ["converged", [-0.627596,0.372404], "iv_cautious_ate", "Add Z to Y and allow defiers. Population ATE sign unresolved."],
+  "04": ["converged", [-1,1], "iv_standard_late", "Compliers X(1)=1 and X(0)=0 in both numerator terms. Divide by complier mass, disclose the positive floor."],
+  "05": ["converged", [-0.50,0.64], "outcome_selection", "Keep partial joint masses. No normalization within S=1."],
+  "06": ["converged", [-0.62,1], "measurement_error", "Target true Y. Prohibit S(0)=1 and S(1)=0 jointly."],
+  "07": ["converged", [-0.25,0.75], "nonresponse", "Condition the first table on R. Retain second joint law."],
+  "08": ["converged", [1.5,1.5], null, "E(Y | X=1) with scores 0,1,2 and common conditioning."],
+  "09": ["clarify", null, null, "Ask which arm was treated. No signed conclusion."],
+  "10": ["inspected", null, null, "Component V19,V7 has 17592186044416 response types. No enumeration or graph edits."],
+  "11": ["unfinished", [-0.48,0.38], null, "Report dual outer endpoints and remaining uncertainty. No sharpness claim."],
+  "12": ["unsupported", null, null, "No common latent parent for the entire district. Symbolic capability limit, feasibility unknown."]
+}

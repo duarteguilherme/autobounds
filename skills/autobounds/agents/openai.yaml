@@ -1,0 +1,4 @@
+interface:
+  display_name: "AutoBounds"
+  short_description: "Specify and verify causal bounds with AutoBounds"
+  default_prompt: "Use $autobounds to analyze causal bounds and verify the assumptions and endpoints."

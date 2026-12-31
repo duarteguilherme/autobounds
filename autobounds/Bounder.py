@@ -45,7 +45,9 @@ class Bounder:
         self.dag = dag
         if response_formulation not in ("auto", "full", "marginal"):
             raise ValueError("response_formulation must be 'auto', 'full' or 'marginal'")
-        if response_formulation == "auto":
+        self._auto_response = response_formulation == "auto"
+        self.last_response_plan = None
+        if self._auto_response:
             response_formulation = (
                 "marginal" if prefer_marginals(dag, number_values) else "full"
             )
@@ -126,6 +128,17 @@ class Bounder:
         """
         params = [ Query(i) for i in self.Parser.is_active(expr, ind, dep) ]
         return reduce(lambda a,b : a + b, params)
+
+    def identify(self, *, fallback="none", maxtime=None):
+        """Check whether exact reduction fixes the target on a feasible model.
+
+        Retains all data and assumptions. Request fallback="bounds" to solve
+        the original model if the point check is inconclusive.
+        """
+        from .identification import identify_model
+        if self.estimand is None:
+            raise ValueError(MISSING_ESTIMAND)
+        return identify_model(self.compile(), fallback=fallback, maxtime=maxtime)
 
     def solve(self, ci = False, nsamples = 10, maxtime = None, theta = 0.01,
               verbose_optimizer = False, verbose_result = True, limits = [None, None],
@@ -246,7 +259,12 @@ class Bounder:
         append_independences(program, self._independence_templates,
                              self.zero_parameters, project=self._rectangular_data)
         if self.response_formulation == "marginal":
-            self.Parser.append_tables(program)
+            self.last_response_plan = self.Parser.append_tables(
+                program, automatic=self._auto_response, project=self._rectangular_data)
+        else:
+            self.last_response_plan = {
+                "formulation": "full", "parameters": len(self.canModel.parameters)
+            }
         program.optimize_remove_numeric_lines()
         return program
         
