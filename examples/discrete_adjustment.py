@@ -1,6 +1,7 @@
 """Check stratified AutoBounds against analytic ATEs and an independent IV LP."""
 
 import argparse
+import warnings
 from itertools import product
 from time import perf_counter
 
@@ -31,7 +32,7 @@ def make_data(model, strata, seed=42):
 
 def iv_reference(group):
     """Enumerate the 16 binary response types and match both instrument arms."""
-    from scipy.optimize import linprog
+    from scipy.optimize import OptimizeWarning, linprog
 
     types = list(product((0, 1), repeat=4))
     matrix, rhs = [], []
@@ -42,7 +43,11 @@ def iv_reference(group):
     objective = np.array([t[3] - t[2] for t in types])
     bounds = []
     for sign in (1, -1):
-        result = linprog(sign * objective, A_eq=matrix, b_eq=rhs, method="highs")
+        # HiGHS shares a thread pool across calls. Match the projection examples.
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", "Unrecognized options.*threads", OptimizeWarning)
+            result = linprog(sign * objective, A_eq=matrix, b_eq=rhs, method="highs",
+                             options={"threads": 1})
         if not result.success:
             raise RuntimeError(result.message)
         bounds.append(sign * result.fun)

@@ -21,13 +21,13 @@ def run(command, *, cwd, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--symbolic', action='store_true')
-    parser.add_argument('--extras', default='', help='Comma-separated plot,inference,symbolic extras')
+    parser.add_argument('--extras', default='', help='Comma-separated plot,inference,symbolic,sklearn extras')
     args = parser.parse_args()
     extras = set(filter(None, (item.strip() for item in args.extras.split(','))))
     if args.symbolic:
         extras.add('symbolic')
-    if extras - {'plot', 'inference', 'symbolic'}:
-        parser.error('Supported extras: plot, inference, symbolic')
+    if extras - {'plot', 'inference', 'symbolic', 'sklearn'}:
+        parser.error('Supported extras: plot, inference, symbolic, sklearn')
     root = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
     env.pop('PYTHONPATH', None)
@@ -84,9 +84,11 @@ def main():
             check += '; import matplotlib, plotnine'
         else:
             check += '; assert importlib.util.find_spec("plotnine") is None'
+        if 'sklearn' in extras:
+            check += '; import sklearn.tree, sklearn.linear_model'
         if 'inference' in extras:
             check += '; import scipy, statsmodels.api'
-        if not (extras & {'plot', 'inference'}):
+        if not (extras & {'plot', 'inference', 'sklearn'}):
             check += '; assert all(importlib.util.find_spec(m) is None for m in ' + repr(
                 ['matplotlib', 'scipy', 'statsmodels', 'tqdm']) + ')'
         run([python, '-c', check], cwd=suite, env=env)

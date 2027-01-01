@@ -80,7 +80,7 @@ def test_repeated_ci_solves_do_not_accumulate_constraints_or_mutate_data():
     first['subsample raw dfs'][0]['Y'] = 9
     second = problem.solve(**options)
     for key in first.keys() - {'subsample raw dfs'}:
-        if isinstance(first[key], str):
+        if isinstance(first[key], (str, dict, list)):
             assert first[key] == second[key]
         else:
             assert first[key] == pytest.approx(second[key])
@@ -160,7 +160,7 @@ def test_cached_ci_matches_serial_and_parallel_workers():
     for key, value in serial.items():
         if key == 'ci workers':
             continue
-        if isinstance(value, str):
+        if isinstance(value, (str, dict, list)):
             assert parallel[key] == value
         else:
             assert parallel[key] == pytest.approx(value, abs=1e-8)

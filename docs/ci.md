@@ -3,7 +3,7 @@
 The `Installed wheel tests` workflow runs on pushes to `main`, pull requests,
 and manual dispatch. Numerical jobs cover Linux, macOS, and Windows with
 Python 3.10 and 3.13. Four Linux/Python 3.13 jobs install `plot`, `inference`,
-`symbolic`, and `plot,inference,symbolic`, respectively. Jobs including symbolic
+`symbolic`, and `plot,inference,symbolic,sklearn`, respectively. Jobs including symbolic
 support install cddlib/GMP development libraries. There are ten jobs in total.
 
 Every job builds an sdist and a wheel from it, creates a fresh virtual
@@ -33,7 +33,7 @@ python ci/test_wheel.py
 python ci/test_wheel.py --extras plot
 python ci/test_wheel.py --extras inference
 python ci/test_wheel.py --extras symbolic
-python ci/test_wheel.py --extras plot,inference,symbolic
+python ci/test_wheel.py --extras plot,inference,symbolic,sklearn
 ```
 
 The symbolic invocations require cddlib/GMP development libraries. These commands

@@ -10,7 +10,7 @@ or create a release tag.
 3. Run the complete suite with all feature dependencies installed:
 
    ```bash
-   python -m pip install -e '.[dev,plot,inference,symbolic]'
+   python -m pip install -e '.[dev,plot,inference,symbolic,sklearn]'
    python -m pytest
    ```
 
@@ -21,7 +21,7 @@ or create a release tag.
    python -m build --outdir dist/1.0.0
    python -m twine check --strict dist/1.0.0/*.whl dist/1.0.0/*.tar.gz
    python ci/test_wheel.py
-   python ci/test_wheel.py --extras plot,inference,symbolic
+   python ci/test_wheel.py --extras plot,inference,symbolic,sklearn
    ```
 
    The harness builds a source distribution, builds its wheel, then installs

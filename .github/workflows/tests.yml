@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        extras: [plot, inference, symbolic, 'plot,inference,symbolic']
+        extras: [plot, inference, symbolic, 'plot,inference,symbolic,sklearn']
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
