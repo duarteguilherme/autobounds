@@ -2,7 +2,10 @@ from .workflows.continuous import ContinuousOutcomeWorkflow, continuous_grid
 from .workflows.inference import InferenceWorkflow
 from .workflows.replay import ReplayWorkflow
 from .data_utils import (
-    generate_posterior_beta, generate_mn_sample, get_summary_from_raw, multiply_matrix_gaussian, solve_gaussian, solve_kl_p, get_dirichlet_sample, simplify_first_nodes, replace_first_nodes, transform_constraint, get_constraint_from_row, get_query_data_do
+    generate_posterior_beta, generate_mn_sample, get_summary_from_raw,
+    multiply_matrix_gaussian, solve_gaussian, solve_kl_p, get_dirichlet_sample,
+    simplify_first_nodes, replace_first_nodes, transform_constraint,
+    get_constraint_from_row, get_query_data_do,
 )
 from .Bounder import Bounder
 from .complexity import DEFAULT_MAX_PARAMETERS
@@ -13,18 +16,13 @@ from .Parser import Parser
 import numpy as np
 import pandas as pd
 from copy import deepcopy
-from itertools import product
-from functools import reduce
-from numpy import log
 import inspect
 import warnings
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from .results import print_point_bounds
 
 
 class respect_to:
-    """ Class to be used as a context manager 
-    to respect to a causal Problem 
-    """
+    """Temporarily bind common problem methods in the caller's module."""
     def __init__(self, problem):
         self.problem = problem
         self.globals = inspect.currentframe().f_back.f_globals
@@ -43,23 +41,12 @@ class respect_to:
         self._created = set()
 
     def __enter__(self):
-        bindings = {
-            "p": self.problem.p,
-            "E": self.problem.E,
-            "add_assumption": self.problem.add_assumption,
-            "set_estimand": self.problem.set_estimand,
-            "set_ate": self.problem.set_ate,
-            "solve": self.problem.solve,
-            "load_data": self.problem.load_data,
-            "read_data": self.problem.read_data,
-            "is_active": self.problem.is_active,
-        }
         for name in self._names:
             if name in self.globals:
                 self._previous[name] = self.globals[name]
             else:
                 self._created.add(name)
-            self.globals[name] = bindings[name]
+            self.globals[name] = getattr(self.problem, name)
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
@@ -68,10 +55,6 @@ class respect_to:
                 self.globals[name] = self._previous[name]
             elif name in self._created and name in self.globals:
                 del self.globals[name]
-
-
-# Simplifiers 
-### 1) First nodes
 
 
 class causalProblem:
@@ -120,7 +103,6 @@ class causalProblem:
         max_parameters=DEFAULT_MAX_PARAMETERS,
         response_formulation="auto",
     ):
-        from .Bounder import Bounder
         if not continuous_outcome and (outcome_range is not None or bin_edges is not None):
             raise ValueError("outcome_range and bin_edges require continuous_outcome")
         continuous_bins, edges = continuous_grid(continuous_bins, outcome_range, bin_edges)
@@ -179,36 +161,6 @@ class causalProblem:
         return causalProblem(dag, number_values, max_parameters=self._max_parameters,
                              response_formulation=self._response_formulation)
 
-    def _freeze_tabular(self, obj):
-        return self._replay_workflow._freeze_tabular(obj)
-
-    def _record_operation(self, method, args, kwargs):
-        return self._replay_workflow._record_operation(method, args, kwargs)
-
-    def _continuous_outcome_matches(self, dep=None):
-        return self._continuous_workflow._continuous_outcome_matches(dep)
-
-    def _resolve_continuous_outcome_name(self):
-        return self._continuous_workflow._resolve_continuous_outcome_name()
-
-    def _digitize_continuous_outcome(self, datam, outcome):
-        return self._continuous_workflow._digitize_continuous_outcome(datam, outcome)
-
-    def _prepare_continuous_loaded_data(self, raw=None, summary=None):
-        return self._continuous_workflow._prepare_continuous_loaded_data(raw, summary)
-
-    def _ensure_default_bounder_number_values(self, outcome, n_bins):
-        return self._continuous_workflow._ensure_default_bounder_number_values(outcome, n_bins)
-
-    def _threshold_bin_raw_data(self, datam, outcome, bin_id):
-        return self._continuous_workflow._threshold_bin_raw_data(datam, outcome, bin_id)
-
-    def _threshold_bin_summary_data(self, datam, outcome, bin_id):
-        return self._continuous_workflow._threshold_bin_summary_data(datam, outcome, bin_id)
-
-    def _build_category_problem(self, ind, dep, bin_id):
-        return self._continuous_workflow._build_category_problem(ind, dep, bin_id)
-
     def _continuous_threshold_weights(self):
         return self._continuous_workflow._continuous_threshold_weights()
 
@@ -218,49 +170,12 @@ class causalProblem:
             ind, dep, representatives, cond, control_scores)
 
     def _build_continuous_component_problem(self, ind, dep, treatment_value, representatives, cond=None):
-        return self._continuous_workflow._build_continuous_component_problem(ind, dep, treatment_value, representatives, cond)
-
-    def _solve_continuous_outcome_ate(self, **solve_kwargs):
-        return self._continuous_workflow._solve_continuous_outcome_ate(**solve_kwargs)
-
-    def _solve_continuous_outcome_ate_conservative(self, **solve_kwargs):
-        return self._continuous_workflow._solve_continuous_outcome_ate_conservative(**solve_kwargs)
+        return self._continuous_workflow._build_continuous_component_problem(
+            ind, dep, treatment_value, representatives, cond)
 
     def _build_threshold_component_problem(self, ind, dep, cutoff, treatment_value, cond=None):
-        return self._continuous_workflow._build_threshold_component_problem(ind, dep, cutoff, treatment_value, cond)
-
-    def _solve_continuous_outcome_ate_conservative_threshold(self, **solve_kwargs):
-        return self._continuous_workflow._solve_continuous_outcome_ate_conservative_threshold(**solve_kwargs)
-
-    def _record_load_data_operation(self, args, kwargs):
-        return self._replay_workflow._record_load_data_operation(args, kwargs)
-
-    def _is_discrete_covariate(self, series):
-        return self._inference_workflow._is_discrete_covariate(series)
-
-    def _use_empirical_covariate_path(self, datam, covariates, nk):
-        return self._inference_workflow._use_empirical_covariate_path(datam, covariates, nk)
-
-    def _normalize_read_data_args(self, args, kwargs):
-        return self._replay_workflow._normalize_read_data_args(args, kwargs)
-
-    def _threshold_raw_data(self, datam, outcome, cutoff, direction):
-        return self._continuous_workflow._threshold_raw_data(datam, outcome, cutoff, direction)
-
-    def _threshold_summary_data(self, datam, outcome, cutoff, direction):
-        return self._continuous_workflow._threshold_summary_data(datam, outcome, cutoff, direction)
-
-    def _get_threshold_source_values(self, outcome):
-        return self._continuous_workflow._get_threshold_source_values(outcome)
-
-    def _build_threshold_problem(self, ind, dep, cutoff, direction):
-        return self._continuous_workflow._build_threshold_problem(ind, dep, cutoff, direction)
-
-    def _record_read_data_operation(self, args, kwargs):
-        return self._replay_workflow._record_read_data_operation(args, kwargs)
-
-    def _solve_with_multinomial_binned_ci(self, *args, **kwargs):
-        return self._inference_workflow._solve_with_multinomial_binned_ci(*args, **kwargs)
+        return self._continuous_workflow._build_threshold_component_problem(
+            ind, dep, cutoff, treatment_value, cond)
 
     def _subsample_rows(self, df, subsample_rate, subsample_size, random_state=None):
         return self._inference_workflow._subsample_rows(df, subsample_rate, subsample_size, random_state)
@@ -271,156 +186,17 @@ class causalProblem:
     def _allocate_strata_counts(self, counts, m):
         return self._inference_workflow._allocate_strata_counts(counts, m)
 
-    def _subsample_rows_stratified(
-        self,
-        df,
-        covariates,
-        subsample_rate,
-        subsample_size,
-        random_state=None,
-    ):
-        return self._inference_workflow._subsample_rows_stratified(df, covariates, subsample_rate, subsample_size, random_state)
+    def _subsample_rows_stratified(self, *args, **kwargs):
+        return self._inference_workflow._subsample_rows_stratified(*args, **kwargs)
 
-    def _run_subsampling_replication(
-        self,
-        replay_context,
-        rep_seed,
-        maxtime,
-        theta,
-        verbose_optimizer,
-        limits,
-        subsample_rate,
-        subsample_size,
-        return_subsample_df=False,
-    ):
-        return self._inference_workflow._run_subsampling_replication(
-            replay_context,
-            rep_seed,
-            maxtime,
-            theta,
-            verbose_optimizer,
-            limits,
-            subsample_rate,
-            subsample_size,
-            return_subsample_df,
-        )
+    def _run_subsampling_replication(self, *args, **kwargs):
+        return self._inference_workflow._run_subsampling_replication(*args, **kwargs)
 
-    def _solve_covariate_read_data_by_strata(
-        self,
-        base_bounder,
-        raw_df,
-        covariates,
-        cond,
-        maxtime,
-        theta,
-        verbose_optimizer,
-        limits,
-        return_dgps=False,
-        population_df=None,
-    ):
-        return self._inference_workflow._solve_covariate_read_data_by_strata(
-            base_bounder,
-            raw_df,
-            covariates,
-            cond,
-            maxtime,
-            theta,
-            verbose_optimizer,
-            limits,
-            return_dgps,
-            population_df=population_df,
-        )
+    def _prepare_replay_context(self, *args, **kwargs):
+        return self._replay_workflow._prepare_replay_context(*args, **kwargs)
 
-    def _prepare_replay_context(self):
-        """Cache the fixed prefix and replay later operations in their order.
-
-        Operations after data loading may depend on sample-specific zero cells
-        or root probabilities. Keep them after that data instead of moving them
-        into the prototype merely to enable caching.
-        """
-        return self._replay_workflow._prepare_replay_context()
-
-    def _solve_from_operation_log_fast(
-        self,
-        replay_context,
-        maxtime,
-        theta,
-        verbose_optimizer,
-        limits,
-        subsample,
-        subsample_rate,
-        subsample_size,
-        rep_seed,
-        return_subsample_df=False,
-        return_dgps=False,
-    ):
-        return self._replay_workflow._solve_from_operation_log_fast(
-            replay_context,
-            maxtime,
-            theta,
-            verbose_optimizer,
-            limits,
-            subsample,
-            subsample_rate,
-            subsample_size,
-            rep_seed,
-            return_subsample_df,
-            return_dgps,
-        )
-
-    def _solve_from_operation_log_slow(
-        self,
-        maxtime,
-        theta,
-        verbose_optimizer,
-        limits,
-        subsample,
-        subsample_rate,
-        subsample_size,
-        rep_seed,
-        return_subsample_df=False,
-        return_dgps=False,
-    ):
-        return self._replay_workflow._solve_from_operation_log_slow(
-            maxtime,
-            theta,
-            verbose_optimizer,
-            limits,
-            subsample,
-            subsample_rate,
-            subsample_size,
-            rep_seed,
-            return_subsample_df,
-            return_dgps,
-        )
-
-    def _solve_from_operation_log(
-        self,
-        replay_context,
-        maxtime,
-        theta,
-        verbose_optimizer,
-        limits,
-        subsample,
-        subsample_rate,
-        subsample_size,
-        rep_seed,
-        return_subsample_df=False,
-        return_dgps=False,
-    ):
-        return self._replay_workflow._solve_from_operation_log(
-            replay_context,
-            maxtime,
-            theta,
-            verbose_optimizer,
-            limits,
-            subsample,
-            subsample_rate,
-            subsample_size,
-            rep_seed,
-            return_subsample_df,
-            return_dgps,
-        )
+    def _solve_from_operation_log(self, *args, **kwargs):
+        return self._replay_workflow._solve_from_operation_log(*args, **kwargs)
 
     def _solve_with_subsampling_ci(self, *args, **kwargs):
         return self._inference_workflow._solve_with_subsampling_ci(*args, **kwargs)
@@ -469,8 +245,7 @@ class causalProblem:
             raise KeyError(f"Unknown bounder '{name}'. Available: {self.list_bounders()}")
         return self._bounders[name]
 
-    def add_bounder(self, bounder, name = None, replace = False):
-        from .Bounder import Bounder
+    def add_bounder(self, bounder, name=None, replace=False):
         if name is None:
             name = f"bounder_{len(self._bounder_order) + 1}"
         if name == "default":
@@ -484,15 +259,14 @@ class causalProblem:
         self._bounders[name] = bounder
         return bounder
 
-    def new_bounder(self, dag = None, number_values = None, name = None):
-        from .Bounder import Bounder
+    def new_bounder(self, dag=None, number_values=None, name=None):
         if dag is None:
             dag = deepcopy(self._default_bounder.dag)
         if number_values is None:
             number_values = deepcopy(self._default_bounder.number_values)
         bounder = Bounder(dag, number_values, max_parameters=self._max_parameters,
                           response_formulation=self._response_formulation)
-        self.add_bounder(bounder, name = name)
+        self.add_bounder(bounder, name=name)
         return bounder
 
     def solve_bounders(self, *args, **kwargs):
@@ -511,7 +285,7 @@ class causalProblem:
     def set_estimand(self, *args, **kwargs):
         out = self._default_bounder.set_estimand(*args, **kwargs)
         object.__setattr__(self, "_continuous_estimand", None)
-        self._record_operation("set_estimand", args, kwargs)
+        self._replay_workflow._record_operation("set_estimand", args, kwargs)
         return out
 
     def set_ate(self, *args, **kwargs):
@@ -525,34 +299,34 @@ class causalProblem:
             if self._continuous_outcome_name is None:
                 object.__setattr__(self, "_continuous_outcome_name", dep)
                 if self.bin_edges is not None:
-                    self._ensure_default_bounder_number_values(dep, self.continuous_bins)
-            if self._continuous_outcome_matches(dep):
+                    self._continuous_workflow._ensure_default_bounder_number_values(dep, self.continuous_bins)
+            if self._continuous_workflow._continuous_outcome_matches(dep):
                 object.__setattr__(
                     self,
                     "_continuous_estimand",
                     {"kind": "ate", "ind": ind, "dep": dep, "cond": cond},
                 )
                 object.__setattr__(self._default_bounder, "estimand", None)
-                self._record_operation("set_ate", args, kwargs)
+                self._replay_workflow._record_operation("set_ate", args, kwargs)
                 return None
 
         out = self._default_bounder.set_ate(*args, **kwargs)
-        self._record_operation("set_ate", args, kwargs)
+        self._replay_workflow._record_operation("set_ate", args, kwargs)
         return out
 
     def add_assumption(self, *args, **kwargs):
         out = self._default_bounder.add_assumption(*args, **kwargs)
-        self._record_operation("add_assumption", args, kwargs)
+        self._replay_workflow._record_operation("add_assumption", args, kwargs)
         return out
 
     def add_constraint(self, *args, **kwargs):
         out = self._default_bounder.add_constraint(*args, **kwargs)
-        self._record_operation("add_constraint", args, kwargs)
+        self._replay_workflow._record_operation("add_constraint", args, kwargs)
         return out
 
     def set_p_to_zero(self, *args, **kwargs):
         out = self._default_bounder.set_p_to_zero(*args, **kwargs)
-        self._record_operation("set_p_to_zero", args, kwargs)
+        self._replay_workflow._record_operation("set_p_to_zero", args, kwargs)
         return out
 
     def load_data(self, *args, **kwargs):
@@ -561,13 +335,14 @@ class causalProblem:
         bound.apply_defaults()
         call_kwargs = deepcopy(bound.arguments)
         if self.continuous_outcome:
-            call_kwargs["raw"], call_kwargs["summary"] = self._prepare_continuous_loaded_data(
+            workflow = self._continuous_workflow
+            call_kwargs["raw"], call_kwargs["summary"] = workflow._prepare_continuous_loaded_data(
                 raw=call_kwargs.get("raw"),
                 summary=call_kwargs.get("summary"),
             )
         # A rejected table must not become part of a later replay.
         previous = len(self._operation_log)
-        self._record_load_data_operation(tuple(), call_kwargs)
+        self._replay_workflow._record_load_data_operation(tuple(), call_kwargs)
         try:
             return self._default_bounder.load_data(**call_kwargs)
         except Exception:
@@ -591,7 +366,7 @@ class causalProblem:
         The default selects frequencies or joint logit from covariate support.
         Use adjustment="empirical" to always keep observed strata separate.
         """
-        data_kwargs = self._normalize_read_data_args(args, kwargs)
+        data_kwargs = self._replay_workflow._normalize_read_data_args(args, kwargs)
         if data_kwargs["adjustment"] not in ("auto", "empirical", "gcomp"):
             raise ValueError("adjustment must be auto, empirical or gcomp")
         if data_kwargs["adjustment"] != "gcomp" and (
@@ -616,9 +391,9 @@ class causalProblem:
                 datam, data_kwargs["do"], self._default_bounder.number_values)
             data_kwargs["raw"] = datam
         if self.continuous_outcome:
-            datam, _ = self._prepare_continuous_loaded_data(raw=datam, summary=None)
+            datam, _ = self._continuous_workflow._prepare_continuous_loaded_data(raw=datam, summary=None)
             data_kwargs["raw"] = datam
-        self._record_read_data_operation(tuple(), data_kwargs)
+        self._replay_workflow._record_read_data_operation(tuple(), data_kwargs)
         if not self._is_replaying and reason:
             self._operation_log[-1]["adjustment_reason"] = reason
         covariates = data_kwargs["covariates"]
@@ -641,7 +416,8 @@ class causalProblem:
                     "Conditional data is not supported in read_data when covariates are introduced."
                 )
             if not categorical:
-                use_empirical, support_size = self._use_empirical_covariate_path(datam, covariates, nk)
+                use_empirical, support_size = self._inference_workflow._use_empirical_covariate_path(
+                    datam, covariates, nk)
                 object.__setattr__(self, "_covariate_support_size", support_size)
                 if use_empirical:
                     categorical = True
@@ -723,74 +499,33 @@ class causalProblem:
         return self._solve(*args, **kwargs)
 
     def _solve(self, *args, **kwargs):
-        # Simple path: one internal bounder, no orchestration requested.
+        """Route explicit inference requests before choosing the point solver."""
         ci = kwargs.get("ci", False)
-        if self.continuous_outcome and ci and kwargs.get("ci_method") in ("projection", "kl_subsampling"):
-            from .exceptions import UnsupportedModelError
-            raise UnsupportedModelError("Continuous outcomes do not support projection or KL subsampling")
-        if ci and kwargs.get("ci_method") == "kl_subsampling":
+        method = kwargs.get("ci_method", "auto")
+        if ci and method in ("projection", "kl_subsampling"):
+            if self.continuous_outcome:
+                from .exceptions import UnsupportedModelError
+                raise UnsupportedModelError("Continuous outcomes do not support projection or KL subsampling")
+            if method == "projection":
+                from .workflows.projection import solve_projection
+                return solve_projection(self, *args, **kwargs)
             from .workflows.kl_subsampling import solve_kl_subsampling
             return solve_kl_subsampling(self, *args, **kwargs)
-        if ci and kwargs.get("ci_method") == "projection":
-            from .workflows.projection import solve_projection
-            return solve_projection(self, *args, **kwargs)
-        if len(self._bounders) == 0:
-            if self.continuous_outcome:
-                point_result = self._solve_continuous_outcome_ate(**kwargs)
-                if kwargs.get("verbose_result", True):
-                    print("Point estimates\n")
-                    print(f"Dual: [{point_result['point lb dual']}, {point_result['point ub dual']}]")
-                    print(f"Primal: [{point_result['point lb primal']}, {point_result['point ub primal']}]")
-                return point_result
-            if ci:
-                from .workflows.directional import SUBSAMPLE_OPTIONS, try_directional
-                from .exceptions import UnsupportedModelError
 
-                method = kwargs.get("ci_method", "auto")
-                if method in ("auto", "directional_delta", "vertex_delta"):
-                    if args:
-                        raise ValueError("Use keyword arguments when ci=True in causalProblem.solve().")
-                    explicit = method != "auto"
-                    if SUBSAMPLE_OPTIONS.intersection(kwargs):
-                        if explicit:
-                            raise ValueError(f"Subsampling options conflict with {method}")
-                    else:
-                        result, reason = try_directional(self, kwargs)
-                        if result is not None:
-                            return result
-                        if explicit:
-                            raise UnsupportedModelError(reason)
-                        if kwargs.get("verbose_result", True):
-                            print(f"{reason}. Using numerical subsampling.", flush=True)
-                        kwargs["_symbolic_fallback"] = reason
-                    kwargs.pop("ci_method", None)
-                return self._solve_with_subsampling_ci(*args, **kwargs)
-            if any(step["method"] == "read_data" for step in self._operation_log):
-                replay_context = self._prepare_replay_context()
-                replay_context["formula"] = kwargs.get("_strata_formula")
-                point_result, _, _, _ = self._solve_from_operation_log(
-                    replay_context=replay_context,
-                    maxtime=kwargs.get("maxtime", None),
-                    theta=kwargs.get("theta", 0.01),
-                    verbose_optimizer=kwargs.get("verbose_optimizer", False),
-                    limits=kwargs.get("limits", [None, None]),
-                    subsample=False,
-                    subsample_rate=kwargs.get("subsample_rate", 0.7),
-                    subsample_size=kwargs.get("subsample_size", None),
-                    rep_seed=0,
-                    return_dgps=kwargs.get("return_dgps", False),
-                )
-                if kwargs.get("verbose_result", True):
-                    print("Point estimates\n")
-                    print(f"Dual: [{point_result['point lb dual']}, {point_result['point ub dual']}]")
-                    print(f"Primal: [{point_result['point lb primal']}, {point_result['point ub primal']}]")
-                return point_result
+        if self._bounders:
+            return self.solve_bounders(*args, **kwargs)
+        if self.continuous_outcome:
+            result = self._continuous_workflow._solve_continuous_outcome_ate(**kwargs)
+        elif ci:
+            return self._inference_workflow.solve_interval(*args, **kwargs)
+        elif any(step["method"] == "read_data" for step in self._operation_log):
+            result = self._replay_workflow.solve_point(kwargs)
+        else:
             return self._default_bounder.solve(*args, **kwargs)
 
-        # Orchestration path: solve all registered bounders.
-        # For now, return per-bounder outputs; aggregation policies
-        # (weights/composition rules) can be layered on top.
-        return self.solve_bounders(*args, **kwargs)
+        if kwargs.get("verbose_result", True):
+            print_point_bounds(result)
+        return result
 
     def is_active(self, *args, **kwargs):
         return self._default_bounder.is_active(*args, **kwargs)
@@ -800,7 +535,7 @@ class causalProblem:
 
     def add_prob_constraints(self, *args, **kwargs):
         out = self._default_bounder.add_prob_constraints(*args, **kwargs)
-        self._record_operation("add_prob_constraints", args, kwargs)
+        self._replay_workflow._record_operation("add_prob_constraints", args, kwargs)
         return out
 
     def add_indep_constraints(self):

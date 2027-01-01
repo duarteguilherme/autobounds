@@ -4,6 +4,7 @@ from .Program import MISSING_ESTIMAND, Program
 from .outcome import ate_query, outcome_scores
 from .DAG import DAG
 from .Parser import Parser
+from .results import print_point_bounds
 import numpy as np
 import pandas as pd
 from copy import deepcopy
@@ -25,23 +26,18 @@ from .data_utils import (
     get_query_data_do,
     get_summary_from_raw,
     normalize_raw_do,
+    group_probability_table,
+    read_probability_table,
 )
+
 
 class Bounder:
     def __init__(self, dag, number_values=None, *, max_parameters=DEFAULT_MAX_PARAMETERS,
                  response_formulation="auto"):
-        """
-        Auto uses compatible response marginals for large supported models.
-        Set response_formulation="full" to access named response strata.
+        """Build a numerical model with full or marginal response tables.
 
-        Causal problem has to have three elements: 
-            a) canonicalModel: a canonical model;
-            b) estimand to be optimized over;
-            c.1) data;
-            c.2) other constraints;
-        sense is not mandatory anymore, but a function optimize that users can choose sense and optimizer.
-        A parser needs to be included to translate expressions to canonicalModel language
-        unconf_roots corresponds to roots for which we have data 
+        Auto selects compatible marginals for large supported models. Use
+        response_formulation="full" when the query names individual strata.
         """
         number_values = dict(number_values or {})
         self.dag = dag
@@ -65,13 +61,9 @@ class Bounder:
             self.Parser = Parser(dag, number_values, max_parameters=max_parameters)
         self.canModel = self.Parser.canModel
         self.add_indep_constraints()
-        self.number_values = { }
-        for i in dag.V:
-            self.number_values[i] = number_values[i] if i in number_values.keys() else 2
-        self.parameters = [ (1, x) for x in self.canModel.parameters ]
-        # self.parameters is exactly the same as self.canModel.parameters
-        # the difference is self.parameters will keep track if parameters will not be used
-        # this will be used to remove parameters that are not used in the final polynomial program
+        self.number_values = {node: number_values.get(node, 2) for node in dag.V}
+        # Preserve activation flags separately from the canonical parameter names.
+        self.parameters = [(1, name) for name in self.canModel.parameters]
         self._rectangular_data = False
         self.last_formulation = None
         self.estimand = None
@@ -97,39 +89,23 @@ class Bounder:
         shared = (self.dag, self.canModel, self.Parser)
         return deepcopy(self, {id(value): value for value in shared})
 
-    def calc_bounds_sample(self, prob, cond = [], verbose = False, limits   = [None, None]):
-        """
-        This method exists to solve the bounds problem
-        for not hardcoded causalProblem
-
-        This will require a copy of self
-        """
+    def calc_bounds_sample(self, prob, cond=[], verbose=False, limits=[None, None]):
+        """Solve a copy of the model with replacement probabilities for a sample."""
         newproblem = deepcopy(self)
-#        if self.covariates is not None:
-#            datam = pd.DataFrame([ k.split('_') for k in newproblem.category_decoder.values() ], 
-#                                            columns = newproblem.y_columns)
-#        else:
-#            datam = get_summary_from_raw(self.datam)
-        datam = deepcopy(self.backbone_dataset)
-        datam['prob'] = prob 
-        if len(cond) > 0:
-            datam = deepcopy(self.input_data)
-            datam['prob'] = prob
-        newproblem.load_data(datam, cond = cond)
-        newprogram = newproblem.write_program()
-        bounds = newprogram.run_scip(verbose = verbose, limits = limits, maxtime=self.maxtime, theta = self.theta)
+        datam = deepcopy(self.input_data if len(cond) else self.backbone_dataset)
+        datam['prob'] = prob
+        newproblem.load_data(datam, cond=cond)
+        bounds = newproblem.write_program().run_scip(
+            verbose=verbose, limits=limits, maxtime=self.maxtime, theta=self.theta)
         try:
-            return (bounds[0]['dual'], bounds[1]['dual'])
-        except:
-            return (np.nan, np.nan)
+            return bounds[0]['dual'], bounds[1]['dual']
+        except (KeyError, IndexError, TypeError):
+            return np.nan, np.nan
 
-    def is_active(self, expr = '', ind = '', dep = ''):
-        """ Call Parser.is_active()
-        
-        This is not just a wrapper -- it also returns a list of parameters into a query where each happens one time
-        """
-        params = [ Query(i) for i in self.Parser.is_active(expr, ind, dep) ]
-        return reduce(lambda a,b : a + b, params)
+    def is_active(self, expr='', ind='', dep=''):
+        """Sum the probabilities of response types where the given edge is active."""
+        active = self.Parser.is_active(expr, ind, dep)
+        return reduce(lambda a, b: a + b, map(Query, active))
 
     def identify(self, *, fallback="none", maxtime=None):
         """Check whether exact reduction fixes the target on a feasible model.
@@ -142,53 +118,44 @@ class Bounder:
             raise ValueError(MISSING_ESTIMAND)
         return identify_model(self.compile(), fallback=fallback, maxtime=maxtime)
 
-    def solve(self, ci = False, nsamples = 10, maxtime = None, theta = 0.01,
-              verbose_optimizer = False, verbose_result = True, limits = [None, None],
-              return_dgps = False):
-        """ Wrapper for causalProblem.write_program().solve()
-        """
-        if maxtime is not None:
-            self.maxtime = maxtime
+    def solve(self, ci=False, nsamples=10, maxtime=None, theta=0.01,
+              verbose_optimizer=False, verbose_result=True, limits=[None, None],
+              return_dgps=False):
+        """Compute point bounds with SCIP. Use causalProblem for inference."""
         if self.estimand is None:
             raise ValueError(MISSING_ESTIMAND)
-        point_output = self.write_program().run_scip(
-            maxtime=maxtime,
-            theta=theta,
-            verbose=verbose_optimizer,
-            limits=limits,
-            return_dgps=return_dgps,
-        )
-        if return_dgps:
-            point_bounds, dgps = point_output
-        else:
-            point_bounds = point_output
-            dgps = None
-        try:
-            self.point_lb_dual = point_bounds[0]['dual']
-            self.point_ub_dual = point_bounds[1]['dual']
-            self.point_lb_primal = point_bounds[0]['primal']
-            self.point_ub_primal = point_bounds[1]['primal']
-        except:
-            self.point_lb_dual, self.point_ub_dual = np.nan, np.nan
-            self.point_lb_primal, self.point_ub_primal = np.nan, np.nan
-        if verbose_result:
-            print(f"Point estimates\n")
-            print(f"Dual: [{self.point_lb_dual}, {self.point_ub_dual}]")
-            print(f"Primal: [{self.point_lb_primal}, {self.point_ub_primal}]")
-        if not ci:
-            result = {
-                "point lb dual": self.point_lb_dual,
-                "point ub dual": self.point_ub_dual,
-                "point lb primal": self.point_lb_primal,
-                "point ub primal": self.point_ub_primal
-            }
-            if return_dgps:
-                result["dgps"] = dgps
-            return result
         if ci:
             raise NotImplementedError(
                 "Confidence intervals are handled by causalProblem. Use causalProblem.solve(ci=True)."
             )
+        if maxtime is not None:
+            self.maxtime = maxtime
+        output = self.write_program().run_scip(
+            maxtime=maxtime, theta=theta, verbose=verbose_optimizer,
+            limits=limits, return_dgps=return_dgps,
+        )
+        bounds, dgps = output if return_dgps else (output, None)
+        result = self._point_result(bounds)
+        if return_dgps:
+            result["dgps"] = dgps
+        if verbose_result:
+            print_point_bounds(result)
+        return result
+
+    def _point_result(self, bounds):
+        """Keep the public attributes and returned dictionary in sync on unfinished solves."""
+        try:
+            lower, upper = bounds[:2]
+            values = lower["dual"], upper["dual"], lower["primal"], upper["primal"]
+        except (TypeError, KeyError, IndexError, ValueError):
+            values = (np.nan,) * 4
+        self.point_lb_dual, self.point_ub_dual, self.point_lb_primal, self.point_ub_primal = values
+        return {
+            "point lb dual": self.point_lb_dual,
+            "point ub dual": self.point_ub_dual,
+            "point lb primal": self.point_lb_primal,
+            "point ub primal": self.point_ub_primal,
+        }
 
     def query(self, expr, sign=1):
         """Compatibility wrapper for historical query(expr, sign) calls."""
@@ -323,80 +290,46 @@ class Bounder:
                 if (not self._rectangular_data or
                         prob_constraints + [(1, ['=='])] not in self.constraints):
                     self.add_constraint(Q(prob_constraints))
-    
-    def load_data_gaussian(self, data, N = 0, alpha = 0.05, cond = [ ], optimize = True, data_name = 'qp'):
-        """ It accepts a file 
-        """
+
+    def load_data_gaussian(self, data, N=0, alpha=0.05, cond=[], optimize=True, data_name="qp"):
+        """Constrain the table with a Gaussian confidence region."""
         if N == 0:
-            raise Exception("N cannot be 0!")
-        datam = data if isinstance(data, pd.DataFrame) else pd.read_csv(data) 
-        cond_data = datam[cond] if len(cond) > 0 else [ ]
-        columns = [ x for x in datam.columns if x in list(self.dag.V) ]  + ['prob']
-        datam = datam[columns]
-        column_rest = [x for x in columns if x!= 'prob']
-        grouped_data = datam.groupby(column_rest).sum()['prob'].reset_index()
-        index, k, constraint = solve_gaussian(N, grouped_data['prob'], alpha, index = data_name)
-        for i, row in grouped_data.iterrows():
-            print(index + '_' + str(i))
-            self.add_parameter(index + '_' + str(i))
-            self.add_constraint(
-                    get_constraint_from_row(row[column_rest], 
-                                            index + '_' + str(i),
-                                            self, 
-                                            cond_data, 
-                                            i))
-        sum_qs = Query(-1)
-        for i in range(k):
-            sum_qs = sum_qs + Query(index + '_' + str(i)) 
-        self.add_constraint(sum_qs)
+            raise ValueError("N cannot be 0!")
+        table, grouped, columns, conditions = group_probability_table(data, self.dag.V, cond)
+        prefix, count, constraint = solve_gaussian(N, grouped["prob"], alpha, index=data_name)
+        for i, row in grouped.iterrows():
+            name = f"{prefix}_{i}"
+            self.add_parameter(name)
+            self.add_constraint(get_constraint_from_row(row[columns], name, self, conditions, i))
+        self.add_constraint(Query([(-1, ["1"])] + [(1, [f"{prefix}_{i}"]) for i in range(count)]))
         self.add_constraint(Query(constraint), "<=")
         if optimize:
-            simplify_first_nodes(self, self.dag, datam, cond)
-    
-    def load_data_kl(self, data, N = 0, alpha = 0.05, cond = [ ], optimize = True):
-        """ It accepts a file 
-        """
+            simplify_first_nodes(self, self.dag, table, cond)
+
+    def load_data_kl(self, data, N=0, alpha=0.05, cond=[], optimize=True):
+        """Constrain each cell using the legacy binomial KL limits."""
         if N == 0:
-            raise Exception("N cannot be 0!")
-        datam = data if isinstance(data, pd.DataFrame) else pd.read_csv(data) 
-        cond_data = datam[cond] if len(cond) > 0 else [ ]
-        columns = [ x for x in datam.columns if x in list(self.dag.V) ]  + ['prob']
-        datam = datam[columns]
-        column_rest = [x for x in columns if x!= 'prob']
-        grouped_data = datam.groupby(column_rest).sum()['prob'].reset_index()
-        K = grouped_data.shape[0]
-        for i, row in grouped_data.iterrows():
-            min_max_kl = solve_kl_p(ns = N, alpha = alpha, K = K,
-                    o = row['prob'] )
-            self.add_constraint(
-                    get_constraint_from_row(row[column_rest], 
-                                            min_max_kl[0],
-                                            self, 
-                                            cond_data, 
-                                            i), ">=")
-            self.add_constraint(
-                    get_constraint_from_row(row[column_rest], 
-                                            min_max_kl[1],
-                                            self, 
-                                            cond_data, 
-                                            i), "<=")
+            raise ValueError("N cannot be 0!")
+        table, grouped, columns, conditions = group_probability_table(data, self.dag.V, cond)
+        for i, row in grouped.iterrows():
+            lower, upper = solve_kl_p(ns=N, alpha=alpha, K=len(grouped), o=row["prob"])
+            for limit, comparison in ((lower, ">="), (upper, "<=")):
+                constraint = get_constraint_from_row(row[columns], limit, self, conditions, i)
+                self.add_constraint(constraint, comparison)
         if optimize:
-            simplify_first_nodes(self, self.dag, datam, cond)
-    
-    def load_data_do(self, datam, do = [ ], optimize = True):
-        for i in datam.groupby(do)['prob'].sum().tolist():
-            if i != 1:
-                raise Exception('Probabilities do not sum up to 1')
-        for i in datam.columns:
-            if i != 'prob':
-                if i not in list(self.dag.V):
-                    raise Exception('Included columns that do not exist in the causal model')
-        cols = [ i for i in datam.columns if i != 'prob' and i not in do ]
-        for i, row in datam.iterrows():
-            self.add_constraint(get_query_data_do(row, cols, do, self) -
-                                Query(float(row['prob']))
-                                )
-    
+            simplify_first_nodes(self, self.dag, table, cond)
+
+    def load_data_do(self, datam, do=[], optimize=True):
+        """Constrain each intervention arm using its normalized distribution."""
+        if not datam.groupby(do)["prob"].sum().eq(1).all():
+            raise ValueError("Probabilities do not sum up to 1")
+        if set(datam.columns) - set(self.dag.V) - {"prob"}:
+            raise ValueError("Included columns that do not exist in the causal model")
+        columns = [name for name in datam.columns if name != "prob" and name not in do]
+        for _, row in datam.iterrows():
+            event = get_query_data_do(row, columns, do, self)
+            self.add_constraint(event - Query(float(row["prob"])))
+
     def load_data(self, summary=None, raw=None, cond=[], do=[], optimize=True,
                   covariates=None, *, formulation="auto"):
         """Load probability constraints from a DataFrame or CSV.
@@ -420,18 +353,7 @@ class Bounder:
             raise ValueError("Use a joint summary table without raw, cond or do")
         if covariates is not None:
             raise ValueError("covariates are handled by causalProblem.read_data(), not Bounder.load_data().")
-        if summary is not None:
-            data = summary
-            datam = data if isinstance(data, pd.DataFrame) else pd.read_csv(data) 
-        else:
-            if raw is not None:
-                data = raw
-                datam = data if isinstance(data, pd.DataFrame) else pd.read_csv(data)
-                if do:
-                    datam, do = normalize_raw_do(datam, do, self.number_values)
-                datam = get_summary_from_raw(datam, do=do)
-            else:
-                raise Exception("Data was not introduced!")
+        datam, do = read_probability_table(summary, raw, do, self.number_values)
         rows = None
         roots = []
         if formulation == "rectangular":
@@ -441,55 +363,44 @@ class Bounder:
               and not len(cond) and not len(do)):
             from .rectangular import automatic_rows
             rows, roots = automatic_rows(self, datam)
-        if rows is not None:
-            self.datam = datam.copy(deep=True)
-            self.data_cond = []
-            self._rectangular_data = True
-            self.unconf_first_nodes.extend(roots)
-            self.zero_parameters.update(name for name, _ in roots)
-            self.constraints.extend(rows)
-            self.add_prob_constraints()
-            self.last_formulation = "rectangular"
-            return
         self.datam = datam.copy(deep=True)
         self.data_cond = list(cond)
-        if len(do) >= 1:
-            if len(cond) >= 1:
-                raise Exception('Data with cond and do at the same are not implemented yet')
-            self.load_data_do(datam, do = do, optimize = True)
-            self.last_formulation = "joint"
-            return None
-        cond_data = datam[cond] if len(cond) > 0 else [ ]
-        columns = [ x for x in datam.columns if x in list(self.dag.V) ]  + ['prob']
-        datam = datam[columns]
-        column_rest = [x for x in columns if x!= 'prob']
-        grouped_data = datam.groupby(column_rest).sum()['prob'].reset_index()
-        if len(cond) > 0:
-            for i, row in cond_data.drop_duplicates().iterrows():
-                self.add_constraint(self.p('&'.join(
-                                     [ f'{k}={int(row[k])}'
-                                     for k in cond_data.columns ] )),
-                                     '>=', 
-                                     self.safe_min)
-        for i, row in grouped_data.iterrows():
-            #  ISSUE: need to add constraints for numeric tolerance
-            # For instance if P(Y=1,X=0|M=1),
-            # then P(M=1) >= 0.0001 for numeric stability
-            self.add_constraint(
-                    get_constraint_from_row(row[column_rest], 
-                                            row['prob'], 
-                                            self, 
-                                            cond_data, 
-                                            i))
-        # Observing each root level is insufficient for substituting its
-        # marginal when some joint cells are unreported. Keep the equations
-        # and simplex in that case, including for inconsistent totals.
-        masses = grouped_data["prob"]
+        if rows is not None:
+            self._add_rectangular_rows(rows, roots)
+            self.last_formulation = "rectangular"
+            return
+        if len(do):
+            if len(cond):
+                raise ValueError("Data with cond and do at the same are not implemented yet")
+            self.load_data_do(datam, do=do, optimize=True)
+        else:
+            self._add_joint_rows(datam, cond, optimize)
+        self.last_formulation = "joint"
+
+    def _add_rectangular_rows(self, rows, roots):
+        self._rectangular_data = True
+        self.unconf_first_nodes.extend(roots)
+        self.zero_parameters.update(name for name, _ in roots)
+        self.constraints.extend(rows)
+        self.add_prob_constraints()
+
+    def _add_joint_rows(self, data, cond, optimize):
+        """Encode each conditional probability as a joint equation."""
+        table, grouped, columns, conditions = group_probability_table(data, self.dag.V, cond)
+        if len(cond):
+            for _, row in conditions.drop_duplicates().iterrows():
+                event = "&".join(f"{name}={int(row[name])}" for name in conditions.columns)
+                self.add_constraint(self.p(event), ">=", self.safe_min)
+        for i, row in grouped.iterrows():
+            self.add_constraint(get_constraint_from_row(row[columns], row["prob"], self, conditions, i))
+
+        # Unreported joint cells may have positive mass. Substitute roots only
+        # for a normalized unconditional table.
+        masses = grouped["prob"]
         if (optimize and not len(cond) and (masses >= 0).all()
                 and abs(masses.sum() - 1) <= 1e-12):
-            simplify_first_nodes(self, self.dag, datam, cond)
-        self.last_formulation = "joint"
-    
+            simplify_first_nodes(self, self.dag, table, cond)
+
     def set_p_to_zero(self, parameter_list):
         """Declare an impossible event or explicitly zero named strata.
 

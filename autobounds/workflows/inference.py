@@ -1,11 +1,10 @@
 """InferenceWorkflow: algorithms operating on an explicit owning problem."""
-from copy import deepcopy
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import warnings
 import numpy as np
 import pandas as pd
-from ..Bounder import Bounder
+from ..results import print_point_bounds
 from .iis_subsampling import DECLARATIONS, retry_bounds, usable
 from .subsampling import print_subsampling_info, recentered_scale, subsampling_info
 
@@ -15,7 +14,6 @@ class InferenceWorkflow:
         self.problem = problem
 
     def _is_discrete_covariate(self, series):
-        context = self.problem
         if (
             pd.api.types.is_bool_dtype(series)
             or pd.api.types.is_integer_dtype(series)
@@ -31,157 +29,17 @@ class InferenceWorkflow:
         return False
 
     def _use_empirical_covariate_path(self, datam, covariates, nk):
-        context = self.problem
         cov_df = datam[covariates]
-        is_discrete = all(context._is_discrete_covariate(cov_df[col]) for col in covariates)
+        is_discrete = all(self._is_discrete_covariate(cov_df[col]) for col in covariates)
         support_size = int(cov_df.drop_duplicates().shape[0])
         use_empirical = is_discrete and support_size <= int(nk)
         return use_empirical, support_size
 
-    def _solve_with_multinomial_binned_ci(self, *args, **kwargs):
-        context = self.problem
-        from ..Bounder import Bounder
-
-        if len(args) > 0:
-            raise ValueError("Use keyword arguments when ci=True in causalProblem.solve().")
-        if context._has_covariates:
-            raise NotImplementedError("Covariate-aware CI path is not implemented yet.")
-
-        maxtime = kwargs.get("maxtime", None)
-        theta = kwargs.get("theta", 0.01)
-        verbose_optimizer = kwargs.get("verbose_optimizer", False)
-        verbose_result = kwargs.get("verbose_result", True)
-        limits = kwargs.get("limits", [None, None])
-        ci_method = kwargs.get("ci_method", "recentered_subsampling")
-        if ci_method != "recentered_subsampling":
-            raise ValueError(
-                "Unsupported ci_method. Only 'recentered_subsampling' is available."
-            )
-
-        point_result = context._default_bounder.solve(
-            ci=False,
-            maxtime=maxtime,
-            theta=theta,
-            verbose_optimizer=verbose_optimizer,
-            verbose_result=verbose_result,
-            limits=limits,
-        )
-
-        read_steps = [step for step in context._operation_log if step["method"] == "read_data"]
-        if len(read_steps) == 0:
-            # Backward-compatible path for legacy load_data-driven workflows.
-            return context._solve_with_subsampling_ci(*args, **kwargs)
-        if len(read_steps) != 1:
-            raise ValueError("Current multinomial-binned CI supports exactly one read_data(...) dataset.")
-        raw_df = read_steps[0]["kwargs"].get("raw")
-        if raw_df is None or not isinstance(raw_df, pd.DataFrame):
-            raise ValueError("read_data(raw=...) is required for multinomial-binned CI.")
-        if raw_df.shape[0] == 0:
-            raise ValueError("Cannot compute CI with empty raw data.")
-
-        # Build multinomial scores over observed outcomes to define K bins.
-        observed_cols = [c for c in raw_df.columns if c != "prob"]
-        y = raw_df[observed_cols].astype(str).agg("_".join, axis=1)
-        y_codes, _ = pd.factorize(y)
-        if len(np.unique(y_codes)) < 2:
-            obs_scores = np.ones(raw_df.shape[0], dtype=float)
-        else:
-            from ..optional import require_optional
-            sm = require_optional('statsmodels.api', 'inference')
-            exog = sm.add_constant(raw_df[observed_cols].astype(float), has_constant="add")
-            try:
-                model = sm.MNLogit(y_codes, exog)
-                fit = model.fit(disp=False)
-                pred = np.asarray(fit.predict(exog))
-                obs_scores = pred[np.arange(pred.shape[0]), y_codes]
-                if not np.isfinite(obs_scores).all():
-                    raise ValueError("Non-finite multinomial predictions.")
-            except Exception:
-                freqs = pd.Series(y_codes).value_counts(normalize=True)
-                obs_scores = pd.Series(y_codes).map(freqs).to_numpy()
-
-        k_target = max(1, min(int(context.K), raw_df.shape[0]))
-        try:
-            bins = pd.qcut(
-                pd.Series(obs_scores).rank(method="first"),
-                q=k_target,
-                labels=False,
-                duplicates="drop",
-            )
-        except Exception:
-            bins = pd.Series(np.zeros(raw_df.shape[0], dtype=int))
-        if pd.Series(bins).dropna().nunique() == 0:
-            bins = pd.Series(np.zeros(raw_df.shape[0], dtype=int))
-
-        n = int(raw_df.shape[0])
-        b = max(1, min(n, int(np.floor(n ** 0.7))))
-        theta_n_lb = float(point_result["point lb dual"])
-        theta_n_ub = float(point_result["point ub dual"])
-
-        lb_sub, ub_sub = [], []
-        for bin_id in sorted(pd.Series(bins).dropna().unique().tolist()):
-            bin_df = raw_df.loc[pd.Series(bins) == bin_id]
-            if bin_df.shape[0] == 0:
-                continue
-            replace = bin_df.shape[0] < b
-            sub_df = bin_df.sample(n=(b if replace else min(b, bin_df.shape[0])), replace=replace).reset_index(drop=True)
-
-            replay_bounder = Bounder(
-                deepcopy(context._default_bounder.dag),
-                deepcopy(context._default_bounder.number_values),
-                max_parameters=context._max_parameters,
-                response_formulation=context._response_formulation,
-            )
-            for step in context._operation_log:
-                method = step["method"]
-                call_args = deepcopy(step["args"])
-                call_kwargs = deepcopy(step["kwargs"])
-                if method == "read_data":
-                    call_kwargs["raw"] = sub_df
-                getattr(replay_bounder, method)(*call_args, **call_kwargs)
-            out = replay_bounder.solve(
-                ci=False,
-                maxtime=maxtime,
-                theta=theta,
-                verbose_optimizer=False,
-                verbose_result=False,
-                limits=limits,
-            )
-            lb_sub.append(float(out["point lb dual"]))
-            ub_sub.append(float(out["point ub dual"]))
-
-        if len(lb_sub) == 0 or len(ub_sub) == 0:
-            raise RuntimeError("No bin-level subsample solves were produced.")
-        lb_arr = np.asarray(lb_sub, dtype=float)
-        ub_arr = np.asarray(ub_sub, dtype=float)
-
-        t_lb = np.sqrt(b) * (lb_arr - theta_n_lb)
-        t_ub = np.sqrt(b) * (ub_arr - theta_n_ub)
-        sqrt_n = np.sqrt(n)
-        ci_out = {
-            "2.5% lb bounds": float(theta_n_lb - np.quantile(t_lb, 0.975) / sqrt_n),
-            "97.5% ub bounds": float(theta_n_ub - np.quantile(t_ub, 0.025) / sqrt_n),
-            "1% lb bounds": float(theta_n_lb - np.quantile(t_lb, 0.99) / sqrt_n),
-            "99% ub bounds": float(theta_n_ub - np.quantile(t_ub, 0.01) / sqrt_n),
-        }
-        ci_out["ci method"] = ci_method
-        ci_out["K bins used"] = int(pd.Series(bins).nunique())
-        ci_out["subsample size b"] = int(b)
-        return {**point_result, **ci_out}
-
     def _subsample_rows(self, df, subsample_rate, subsample_size, random_state=None):
-        context = self.problem
-        n = int(df.shape[0])
-        if n == 0:
-            raise ValueError("Cannot subsample empty dataset.")
-        if subsample_size is None:
-            m = min(n, max(1, int(np.floor(n ** subsample_rate))))
-        else:
-            m = min(n, int(subsample_size))
+        m = self._resolve_subsample_size(len(df), subsample_rate, subsample_size)
         return df.sample(n=m, replace=False, random_state=random_state)
 
     def _resolve_subsample_size(self, n, subsample_rate, subsample_size):
-        context = self.problem
         n = int(n)
         if n == 0:
             raise ValueError("Cannot subsample empty dataset.")
@@ -190,7 +48,6 @@ class InferenceWorkflow:
         return min(n, int(subsample_size))
 
     def _allocate_strata_counts(self, counts, m):
-        context = self.problem
         counts = np.asarray(counts, dtype=int)
         n = int(counts.sum())
         if n == 0:
@@ -202,9 +59,8 @@ class InferenceWorkflow:
         raw = m * weights
         alloc = np.floor(raw).astype(int)
 
-        positive = counts > 0
-        for idx in np.where((alloc == 0) & positive)[0]:
-            alloc[idx] = 1
+        # Retain at least one observation from each nonempty stratum.
+        alloc[(alloc == 0) & (counts > 0)] = 1
 
         alloc = np.minimum(alloc, counts)
         total = int(alloc.sum())
@@ -444,6 +300,31 @@ class InferenceWorkflow:
             result["dgps"] = dgps
         return result
 
+    def solve_interval(self, *args, **options):
+        """Try the requested symbolic procedure, allowing fallback only in auto mode."""
+        from ..exceptions import UnsupportedModelError
+        from .directional import SUBSAMPLE_OPTIONS, try_directional
+
+        method = options.get("ci_method", "auto")
+        if method not in ("auto", "directional_delta", "vertex_delta"):
+            return self.problem._solve_with_subsampling_ci(*args, **options)
+        if args:
+            raise ValueError("Use keyword arguments when ci=True in causalProblem.solve().")
+        if SUBSAMPLE_OPTIONS.intersection(options):
+            if method != "auto":
+                raise ValueError(f"Subsampling options conflict with {method}")
+        else:
+            result, reason = try_directional(self.problem, options)
+            if result is not None:
+                return result
+            if method != "auto":
+                raise UnsupportedModelError(reason)
+            options["_symbolic_fallback"] = reason
+            if options.get("verbose_result", True):
+                print(f"{reason}. Using numerical subsampling.", flush=True)
+        options.pop("ci_method", None)
+        return self.problem._solve_with_subsampling_ci(**options)
+
     def _solve_with_subsampling_ci(self, *args, **kwargs):
         context = self.problem
         if len(args) > 0:
@@ -530,9 +411,7 @@ class InferenceWorkflow:
                 rep_seed=0,
             )
         if verbose_result:
-            print("Point estimates\n")
-            print(f"Dual: [{point_result['point lb dual']}, {point_result['point ub dual']}]")
-            print(f"Primal: [{point_result['point lb primal']}, {point_result['point ub primal']}]")
+            print_point_bounds(point_result)
 
         if len(context._operation_log) == 0:
             raise ValueError("No recorded operations available for subsampling CI.")

@@ -148,27 +148,21 @@ def compare_lists(lst1, lst2):
 
 
 def get_str_q(qlst):
-    """ Get a string with the list
-    """
-    if qlst is None:
-        return ""
-    if len(qlst) == 0:
-        return ""
-    _qlst = ""
-    for x in qlst:
-        if x[0] == 1:
-            _qlst += '*'.join(x[1]) + ' + '
-        elif x[0] == -1:
-            _qlst += '-*' + '*'.join(x[1]) + ' + '
+    """Format a sum of terms using the existing query display convention."""
+    terms = []
+    for coefficient, factors in qlst or []:
+        if coefficient == 1:
+            prefix = ""
+        elif coefficient == -1:
+            prefix = "-*"
         else:
-            _qlst += str(x[0]) + '*' + '*'.join(x[1]) + ' + '
-    if _qlst.endswith(' + '):
-        _qlst = _qlst[:-3]
-    return _qlst
+            prefix = f"{coefficient}*"
+        terms.append(prefix + "*".join(factors))
+    return " + ".join(terms)
 
 
-class Q():
-    def __init__(self, event, cond = None):
+class Q:
+    def __init__(self, event, cond=None):
         self._event = clean_list(self.verify_list(event))
         # Products of marginal probabilities cannot be standardized by
         # averaging. A parsed joint event is marked separately by Bounder.p.
@@ -182,117 +176,78 @@ class Q():
                 raise Exception("Condition cannot have probability zero")
 
     def verify_list(self, lst):
-        if lst is None:
-            return 
-        if isinstance(lst, list):
-            _lst = lst
-        elif isinstance(lst, str):
-            _lst = [(1, [lst])]
-        elif isinstance(lst, float):
-            _lst = [(1 * lst, ['1'])]
-        elif isinstance(lst, (int, Fraction)):
-            _lst = [(1 * lst, ['1'])]
-        elif 'Q.Q' in str(type(lst)):
-            _lst = lst._event
-        else:
-            raise TypeError('Q() argument must be an int, float, Fraction, or str')
-        return _lst
+        if lst is None or isinstance(lst, list):
+            return lst
+        if isinstance(lst, str):
+            return [(1, [lst])]
+        if isinstance(lst, (int, float, Fraction)):
+            return [(1 * lst, ['1'])]
+        if isinstance(lst, Q):
+            return lst._event
+        raise TypeError('Q() argument must be an int, float, Fraction, or str')
 
-#    def __getitem__(self, item):
-#        return self._event[item]
-    
     def __eq__(self, q2):
-        """ Check if two qs are equal
-        """
-        ensure_q_instance(q2)
-        if self._cond is None:
-            if q2._cond is None:
-                return compare_lists(self._event, q2._event)
-            else:
-                return False
-        else:
-            if q2._cond is None:
-                return False
-            return compare_lists(self._event, q2._event) and compare_lists(self._cond, q2._cond)
-    
+        q2 = ensure_q_instance(q2)
+        if (self._cond is None) != (q2._cond is None):
+            return False
+        return (compare_lists(self._event, q2._event)
+                and (self._cond is None or compare_lists(self._cond, q2._cond)))
+
     def __str__(self):
+        event = f"Event: {get_str_q(self._event)}"
         if self._cond is None:
-            return f"Event: {get_str_q(self._event)}"
-        return f"Event: {get_str_q(self._event)} \nCondition: {get_str_q(self._cond)}"
-    
-    def __repr__(self):
+            return event
+        return f"{event} \nCondition: {get_str_q(self._cond)}"
+
+    __repr__ = __str__
+
+    def _combine(self, other, *, subtract):
+        """Align denominators once for sums and differences of conditional queries."""
+        other = ensure_q_instance(other)
+        left, right = self._event, other._event
+        if self._cond is None and other._cond is None:
+            if subtract:
+                right = [(-coefficient, terms) for coefficient, terms in right]
+            result = Q(left + right)
+            result._product = self._product or other._product
+            return result
+
         if self._cond is None:
-            return f"Event: {get_str_q(self._event)}"
-        return f"Event: {get_str_q(self._event)} \nCondition: {get_str_q(self._cond)}"
-        # if self._cond is None:
-        #     return f"Event: {self._event[:]}"
-        # return f"Event: {self._event[:]} \n Condition: {self._cond[:]}"
-     
+            denominator = other._cond
+            left = mul_list(left, denominator)
+        elif other._cond is None:
+            denominator = self._cond
+            right = mul_list(right, denominator)
+        elif compare_lists(self._cond, other._cond):
+            denominator = self._cond
+        else:
+            denominator = mul_list(self._cond, other._cond)
+            left = mul_list(left, other._cond)
+            right = mul_list(right, self._cond)
+        combine = sub_list if subtract else add_list
+        return Q(combine(left, right), cond=denominator)
+
     def __add__(self, q2):
-        """ Add two queries together
-        """
-        q2 = ensure_q_instance(q2)
-        if self._cond is None:
-            if q2._cond is None:
-                result = Q(self._event + q2._event)
-                result._product = self._product or q2._product
-                return result
-            else:
-                return Q(add_list(mul_list(self._event, q2._cond), q2._event),
-                         cond = q2._cond)
-        else:
-            if q2._cond is None:
-                return Q(add_list(self._event, mul_list(q2._event, self._cond)),
-                         cond = self._cond)
-            else:
-                if compare_lists(self._cond, q2._cond):
-                    return Q(add_list(self._event, q2._event), 
-                             cond = self._cond)
-                return Q(add_list(mul_list(self._event, q2._cond), mul_list(q2._event, self._cond)),
-                         cond = mul_list(self._cond, q2._cond))
-    
+        return self._combine(q2, subtract=False)
+
     def __sub__(self, q2):
-        """ Subtract q from self
-        """
-        q2 = ensure_q_instance(q2)
-        if self._cond is None:
-            if q2._cond is None:
-                result = Q(self._event + [(-c, terms) for c, terms in q2._event])
-                result._product = self._product or q2._product
-                return result
-            else:
-                return Q(sub_list(mul_list(self._event, q2._cond), q2._event),
-                            cond = q2._cond)
-        else:
-            if q2._cond is None:
-                return Q(sub_list(self._event, mul_list(q2._event, self._cond)),
-                            cond = self._cond)
-            else:
-                if compare_lists(self._cond, q2._cond):
-                    return Q(sub_list(self._event, q2._event), 
-                             cond = self._cond)
-                return Q(sub_list(mul_list(self._event, q2._cond), mul_list(q2._event, self._cond)),
-                            cond = mul_list(self._cond, q2._cond))
-            
+        return self._combine(q2, subtract=True)
+
     def __mul__(self, q2):
-        """ Multiply two queries together
-        """
         q2 = ensure_q_instance(q2)
-        if self._cond is None:
-            if q2._cond is None:
-                result = Q(mul_list(self._event, q2._event))
-                def nonconstant(query):
-                    return any(names != ["1"] and names for _, names in query._event)
-                result._product = (self._product or q2._product or
-                                   (nonconstant(self) and nonconstant(q2)))
-                return result
-            else:
-                return Q(mul_list(self._event, q2._event), q2._cond)
-        else:
-            if q2._cond is None:
-                return Q(mul_list(self._event, q2._event), self._cond)
-            else:
-                return Q(mul_list(self._event, q2._event), mul_list(self._cond, q2._cond))
+        event = mul_list(self._event, q2._event)
+        if self._cond is not None and q2._cond is not None:
+            return Q(event, mul_list(self._cond, q2._cond))
+        if self._cond is not None or q2._cond is not None:
+            return Q(event, self._cond if self._cond is not None else q2._cond)
+
+        def nonconstant(query):
+            return any(names and names != ["1"] for _, names in query._event)
+
+        result = Q(event)
+        result._product = (self._product or q2._product or
+                           (nonconstant(self) and nonconstant(q2)))
+        return result
 
     def __rmul__(self, q2):
         """Support scalar-left multiplication such as 2 * Q('X')."""

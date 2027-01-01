@@ -12,7 +12,6 @@ class ReplayWorkflow:
         self.problem = problem
 
     def _freeze_tabular(self, obj):
-        context = self.problem
         if obj is None:
             return None
         if isinstance(obj, pd.DataFrame):
@@ -60,8 +59,8 @@ class ReplayWorkflow:
         bound = sig.bind_partial(*args, **kwargs)
         bound.apply_defaults()
         data_kwargs = deepcopy(bound.arguments)
-        data_kwargs["summary"] = context._freeze_tabular(data_kwargs.get("summary"))
-        data_kwargs["raw"] = context._freeze_tabular(data_kwargs.get("raw"))
+        data_kwargs["summary"] = self._freeze_tabular(data_kwargs.get("summary"))
+        data_kwargs["raw"] = self._freeze_tabular(data_kwargs.get("raw"))
         context._operation_log.append(
             {
                 "method": "load_data",
@@ -71,7 +70,6 @@ class ReplayWorkflow:
         )
 
     def _normalize_read_data_args(self, args, kwargs):
-        context = self.problem
         if len(args) > 1:
             raise TypeError("read_data accepts at most one positional argument for raw data.")
         local_kwargs = dict(kwargs)
@@ -98,8 +96,8 @@ class ReplayWorkflow:
         context = self.problem
         if context._is_replaying:
             return
-        data_kwargs = context._normalize_read_data_args(args, kwargs)
-        data_kwargs["raw"] = context._freeze_tabular(data_kwargs.get("raw"))
+        data_kwargs = self._normalize_read_data_args(args, kwargs)
+        data_kwargs["raw"] = self._freeze_tabular(data_kwargs.get("raw"))
         covariates = data_kwargs.get("covariates", None)
         object.__setattr__(context, "_has_covariates", covariates is not None and len(covariates) > 0)
         context._operation_log.append(
@@ -118,7 +116,6 @@ class ReplayWorkflow:
         into the prototype merely to enable caching.
         """
         context = self.problem
-        from ..Bounder import Bounder
 
         prototype = Bounder(
             deepcopy(context._default_bounder.dag),
@@ -293,7 +290,6 @@ class ReplayWorkflow:
         return_dgps=False,
     ):
         context = self.problem
-        from ..Bounder import Bounder
 
         replay_bounder = Bounder(
             deepcopy(context._default_bounder.dag),
@@ -381,7 +377,7 @@ class ReplayWorkflow:
             getattr(replay_bounder, method)(*call_args, **call_kwargs)
 
         if covariate_read_payload is not None:
-            res = context._solve_covariate_read_data_by_strata(
+            res = context._inference_workflow._solve_covariate_read_data_by_strata(
                 base_bounder=replay_bounder,
                 raw_df=covariate_read_payload["raw_df"],
                 population_df=covariate_read_payload["population_df"],
@@ -419,9 +415,8 @@ class ReplayWorkflow:
         return_subsample_df=False,
         return_dgps=False,
     ):
-        context = self.problem
         if replay_context is not None and replay_context.get("fast_path", False):
-            return context._solve_from_operation_log_fast(
+            return self._solve_from_operation_log_fast(
                 replay_context=replay_context,
                 maxtime=maxtime,
                 theta=theta,
@@ -434,7 +429,7 @@ class ReplayWorkflow:
                 return_subsample_df=return_subsample_df,
                 return_dgps=return_dgps,
             )
-        return context._solve_from_operation_log_slow(
+        return self._solve_from_operation_log_slow(
             maxtime=maxtime,
             theta=theta,
             verbose_optimizer=verbose_optimizer,
@@ -446,3 +441,22 @@ class ReplayWorkflow:
             return_subsample_df=return_subsample_df,
             return_dgps=return_dgps,
         )
+
+    def solve_point(self, options):
+        """Replay the full sample with the same model and fitted strata used for intervals."""
+        context = self.problem
+        replay = context._prepare_replay_context()
+        replay["formula"] = options.get("_strata_formula")
+        result, _, _, _ = context._solve_from_operation_log(
+            replay_context=replay,
+            maxtime=options.get("maxtime"),
+            theta=options.get("theta", 0.01),
+            verbose_optimizer=options.get("verbose_optimizer", False),
+            limits=options.get("limits", [None, None]),
+            subsample=False,
+            subsample_rate=options.get("subsample_rate", 0.7),
+            subsample_size=options.get("subsample_size"),
+            rep_seed=0,
+            return_dgps=options.get("return_dgps", False),
+        )
+        return result

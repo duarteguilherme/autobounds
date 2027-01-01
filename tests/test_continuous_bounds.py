@@ -108,3 +108,22 @@ def test_fixed_range_with_large_offset_and_boolean_outcome_mode():
     model.set_ate("D", dep="Y")
     model.read_data(pd.DataFrame(dict(D=[0, 1], Y=[origin, origin + 6])))
     check_bounds(model.solve(verbose_result=False, theta=-1), 2, 6)
+
+
+@pytest.mark.parametrize("source", ["read_data", "load_data", "summary"])
+def test_threshold_children_recode_each_source_without_mutating_original(source):
+    raw = pd.DataFrame({"D": [0, 0, 0, 1, 1, 1], "Y": [0, 0, 1, 1, 2, 2]})
+    problem = causalProblem(DAG("D -> Y"), number_values={"Y": 3})
+    if source == "summary":
+        summary = raw.value_counts(normalize=True).rename("prob").reset_index()
+        problem.load_data(summary=summary)
+    else:
+        getattr(problem, source)(raw=raw)
+    problem.set_ate("D", "Y")
+    for direction, expected in [("leq", -2/3), ("geq", 2/3)]:
+        out = problem.solve_discrete_outcome_thresholds(
+            "D", "Y", direction=direction, verbose_result=False, theta=-1)
+        assert out["support"] == [0, 1, 2]
+        for result in out["results"].values():
+            check_bounds(result, expected, expected)
+    check_bounds(problem.solve(verbose_result=False, theta=-1), 4/3, 4/3)

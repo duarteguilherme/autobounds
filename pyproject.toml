@@ -43,6 +43,7 @@ symbolic = ["pycddlib>=3.0.2,<4"]
 
 [project.urls]
 Homepage = "https://github.com/duarteguilherme/autobounds"
+Documentation = "https://github.com/duarteguilherme/autobounds/tree/main/docs"
 "Bug Tracker" = "https://github.com/duarteguilherme/autobounds/issues"
 
 [tool.pytest.ini_options]

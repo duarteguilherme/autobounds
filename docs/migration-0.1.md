@@ -72,9 +72,19 @@ models do not represent the solved worker state; use returned solver results.
 
 ## Retired APIs and simplification
 
-Pyomo and Couenne methods now raise `NotImplementedError`. Use `run_scip()`
-for numerical bounds and `to_pip()` for polynomial program export. CIP export
-is unsupported. The old `simplify_linear` method has been removed;
+The following historical calls raise `NotImplementedError` with migration
+guidance. The working shortcuts above remain available.
+
+| Retired or unimplemented call | Supported approach |
+|---|---|
+| `Program.run_couenne`, `Program.run_pyomo` | `Program.run_scip()` |
+| `Program.to_obj_pyomo`, `Program.to_cip` | `Program.to_pip()` exports a polynomial program |
+| `utils.parse_estimand` | Construct queries with `p()` and call `set_estimand()` |
+| `utils.introduce_prob_into_progr` | `load_data()` for tables or `read_data()` for rows |
+| `canonicalModel.find_index` | `get_functions()` for compatible response functions |
+| `closedProblem.get_subtraction_bounds` | Express the contrast in `SymbolicProblem` when supported |
+
+The old `simplify_linear` method has been removed.
 `Program.simplify()` performs conservative polynomial simplification.
 
 Compilation automatically removes variables that constraints prove are zero.

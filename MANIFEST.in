@@ -1,6 +1,6 @@
 include CHANGELOG.md
-include docs/migration-0.1.md
-include docs/releasing.md
+include docs/*.md
+include examples/README.md evals/agent/README.md archive/README.md
 
 # The source archive contains the tests and their reference calculations.
 include tests/__init__.py tests/conftest.py tests/homogeneous_iv_oracle.py
@@ -12,5 +12,4 @@ include evals/agent/runner.py evals/agent/*.json evals/agent/inputs/*
 include skills/autobounds/SKILL.md skills/autobounds/agents/openai.yaml
 include skills/autobounds/scripts/*.py
 include ci/test_wheel.py
-include docs/continuous-outcomes.md docs/continuous-coverage.md
 include reports/continuous-coverage.csv

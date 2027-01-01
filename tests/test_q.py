@@ -155,3 +155,20 @@ def test_conditional_sign_only_negates_numerator():
 def test_invalid_condition_syntax_is_actionable(event, condition, message):
     with pytest.raises(ValueError, match=message):
         problem1.p(event, cond=condition)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("left,right,denominator,left_term,right_term", [
+    (None, None, None, ["X"], ["Y"]),
+    ("A", None, "A", ["X"], ["A", "Y"]),
+    (None, "B", "B", ["B", "X"], ["Y"]),
+    ("A", "A", "A", ["X"], ["Y"]),
+    ("A", "B", [(1, ["A", "B"])], ["B", "X"], ["A", "Y"]),
+])
+def test_query_sum_and_difference_align_denominators(sign, left, right, denominator,
+                                                     left_term, right_term):
+    x, y = Q("X", cond=left), Q("Y", cond=right)
+    result = x + y if sign == 1 else x - y
+    assert result == Q([(1, left_term), (sign, right_term)], cond=denominator)
+    assert x == Q("X", cond=left)
+    assert y == Q("Y", cond=right)

@@ -286,3 +286,18 @@ def test_cached_event_respects_later_assumptions_and_data():
     assert "Y01" in model.eliminated_values
     assert all("Y01" not in term.variables for c in model.constraints
                for term in c.expression.terms)
+
+
+def test_active_response_types_hold_other_parents_fixed_and_expand_district():
+    parser = Parser(DAG("A -> Y, D -> Y, U -> D, U -> Y", unob="U"), {"D": 3})
+    expected = {
+        f"D{d}.Y{''.join(pattern)}"
+        for d in range(3)
+        for pattern in product("01", repeat=6)
+        if len(set(pattern[:3])) > 1 or len(set(pattern[3:])) > 1
+    }
+    active = parser.is_active("D -> Y")
+    assert set(active) == expected
+    assert len(active) == len(expected)
+    assert active == parser.is_active(ind="D", dep="Y")
+    assert not parser._query_cache

@@ -140,16 +140,16 @@ class ContinuousOutcomeWorkflow:
         if raw is None:
             return raw, summary
         datam = deepcopy(raw) if isinstance(raw, pd.DataFrame) else pd.read_csv(raw)
-        transformed = context._digitize_continuous_outcome(datam, context._resolve_continuous_outcome_name())
-        context._ensure_default_bounder_number_values(
-            outcome=context._resolve_continuous_outcome_name(),
+        outcome = self._resolve_continuous_outcome_name()
+        transformed = self._digitize_continuous_outcome(datam, outcome)
+        self._ensure_default_bounder_number_values(
+            outcome=outcome,
             n_bins=len(context._continuous_bin_specs),
         )
         return transformed, None
 
     def _ensure_default_bounder_number_values(self, outcome, n_bins):
         context = self.problem
-        from ..Bounder import Bounder
 
         if context._default_bounder.number_values.get(outcome, 2) == int(n_bins):
             return
@@ -162,65 +162,43 @@ class ContinuousOutcomeWorkflow:
             max_parameters=context._max_parameters,
             response_formulation=context._response_formulation,
         )
-        for step in context._operation_log:
-            method = step["method"]
-            if method in {"load_data", "read_data", "set_ate", "set_estimand"}:
-                continue
-            getattr(new_bounder, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
+        self._replay_assumptions(new_bounder)
         object.__setattr__(context, "_default_bounder", new_bounder)
 
-    def _threshold_bin_raw_data(self, datam, outcome, bin_id):
-        context = self.problem
-        if outcome not in datam.columns:
-            raise KeyError(f"Outcome '{outcome}' not found in data columns.")
-        out = datam.copy(deep=True)
-        out[outcome] = (out[outcome] == bin_id).astype(int)
-        return out
-
-    def _threshold_bin_summary_data(self, datam, outcome, bin_id):
-        context = self.problem
-        if "prob" not in datam.columns:
-            raise ValueError("Summary data must include a 'prob' column.")
-        out = context._threshold_bin_raw_data(datam, outcome, bin_id)
-        group_cols = [c for c in out.columns if c != "prob"]
-        return out.groupby(group_cols, dropna=False, sort=False, as_index=False)["prob"].sum()
-
-    def _build_category_problem(self, ind, dep, bin_id):
-        context = self.problem
-        number_values = deepcopy(context._default_bounder.number_values)
-        number_values[dep] = 2
-        category_problem = context._new_child_problem(
-            deepcopy(context._default_bounder.dag),
-            number_values,
-        )
-
-        for step in context._operation_log:
+    def _replay_assumptions(self, target):
+        """Keep restrictions in declaration order, leaving the objective and data to the caller."""
+        for step in self.problem._operation_log:
             method = step["method"]
-            if method in {"set_estimand", "set_ate", "load_data", "read_data"}:
+            if method not in {"set_estimand", "set_ate", "load_data", "read_data"}:
+                getattr(target, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
+
+    def _outcome_problem(self, binary_outcome=None):
+        """Create an independent child model, optionally with a binary threshold outcome."""
+        context = self.problem
+        base = context._default_bounder
+        sizes = deepcopy(base.number_values)
+        if binary_outcome is not None:
+            sizes[binary_outcome] = 2
+        child = context._new_child_problem(deepcopy(base.dag), sizes)
+        self._replay_assumptions(child)
+        return child
+
+    def _replay_data(self, child, *, outcome=None, cutoff=None, direction="geq"):
+        """Load the original sources after setting the child objective."""
+        for step in self.problem._operation_log:
+            method = step["method"]
+            if method not in {"load_data", "read_data"}:
                 continue
-            getattr(category_problem, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
-
-        category_problem.set_ate(ind, dep)
-
-        for step in context._operation_log:
-            method = step["method"]
-            call_kwargs = deepcopy(step["kwargs"])
-            if method == "load_data":
-                if call_kwargs.get("raw") is not None:
-                    call_kwargs["raw"] = context._threshold_bin_raw_data(call_kwargs["raw"], dep, bin_id)
-                elif call_kwargs.get("summary") is not None:
-                    call_kwargs["summary"] = context._threshold_bin_summary_data(
-                        call_kwargs["summary"], dep, bin_id
-                    )
-                category_problem.load_data(**call_kwargs)
-            elif method == "read_data":
-                raw = call_kwargs.get("raw")
-                if raw is None:
-                    raise ValueError("Continuous-outcome binning requires read_data(raw=...).")
-                call_kwargs["raw"] = context._threshold_bin_raw_data(raw, dep, bin_id)
-                category_problem.read_data(**call_kwargs)
-
-        return category_problem
+            kwargs = deepcopy(step["kwargs"])
+            if outcome is not None:
+                if kwargs.get("raw") is not None:
+                    kwargs["raw"] = self._threshold_raw_data(kwargs["raw"], outcome, cutoff, direction)
+                elif method == "read_data":
+                    raise ValueError("Thresholding requires read_data(raw=...).")
+                elif kwargs.get("summary") is not None:
+                    kwargs["summary"] = self._threshold_summary_data(
+                        kwargs["summary"], outcome, cutoff, direction)
+            getattr(child, method)(**kwargs)
 
     def _continuous_threshold_weights(self):
         context = self.problem
@@ -258,19 +236,7 @@ class ContinuousOutcomeWorkflow:
         """Optimize both intervention means against a single feasible response law."""
         if control_scores is None:
             control_scores = representatives
-        context = self.problem
-        number_values = deepcopy(context._default_bounder.number_values)
-        weighted_problem = context._new_child_problem(
-            deepcopy(context._default_bounder.dag),
-            number_values,
-        )
-
-        for step in context._operation_log:
-            method = step["method"]
-            if method in {"set_estimand", "set_ate", "load_data", "read_data"}:
-                continue
-            getattr(weighted_problem, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
-
+        weighted_problem = self._outcome_problem()
         # Subtract one common origin to avoid cancellation for large offsets.
         origin = min(representatives[0], control_scores[0])
         query = None
@@ -283,44 +249,18 @@ class ContinuousOutcomeWorkflow:
             query = term if query is None else query + term
         weighted_problem.set_estimand(query)
 
-        for step in context._operation_log:
-            method = step["method"]
-            call_kwargs = deepcopy(step["kwargs"])
-            if method == "load_data":
-                weighted_problem.load_data(**call_kwargs)
-            elif method == "read_data":
-                weighted_problem.read_data(**call_kwargs)
-
+        self._replay_data(weighted_problem)
         return weighted_problem
 
     def _build_continuous_component_problem(self, ind, dep, treatment_value, representatives, cond=None):
-        context = self.problem
-        number_values = deepcopy(context._default_bounder.number_values)
-        component_problem = context._new_child_problem(
-            deepcopy(context._default_bounder.dag),
-            number_values,
-        )
-
-        for step in context._operation_log:
-            method = step["method"]
-            if method in {"set_estimand", "set_ate", "load_data", "read_data"}:
-                continue
-            getattr(component_problem, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
-
+        component_problem = self._outcome_problem()
         query = None
         for level, weight in enumerate(representatives):
             term = component_problem.p(f"{dep}({ind}={treatment_value})={level}", cond=cond) * float(weight)
             query = term if query is None else query + term
         component_problem.set_estimand(query)
 
-        for step in context._operation_log:
-            method = step["method"]
-            call_kwargs = deepcopy(step["kwargs"])
-            if method == "load_data":
-                component_problem.load_data(**call_kwargs)
-            elif method == "read_data":
-                component_problem.read_data(**call_kwargs)
-
+        self._replay_data(component_problem)
         return component_problem
 
     def _solve_continuous_outcome_ate(self, **solve_kwargs):
@@ -349,9 +289,9 @@ class ContinuousOutcomeWorkflow:
         if context._continuous_estimand is None or context._continuous_estimand.get("kind") != "ate":
             raise ValueError("Continuous-outcome solve currently supports set_ate(...) only.")
         if context.continuous_method == "conservative":
-            return context._solve_continuous_outcome_ate_conservative(**solve_kwargs)
+            return self._solve_continuous_outcome_ate_conservative(**solve_kwargs)
         if context.continuous_method == "conservative_threshold":
-            return context._solve_continuous_outcome_ate_conservative_threshold(**solve_kwargs)
+            return self._solve_continuous_outcome_ate_conservative_threshold(**solve_kwargs)
         want_ci = bool(solve_kwargs.get("ci", False))
         want_dgps = bool(solve_kwargs.get("return_dgps", False))
         if context._continuous_bin_specs is None:
@@ -521,43 +461,10 @@ class ContinuousOutcomeWorkflow:
         return out
 
     def _build_threshold_component_problem(self, ind, dep, cutoff, treatment_value, cond=None):
-        context = self.problem
-        number_values = deepcopy(context._default_bounder.number_values)
-        number_values[dep] = 2
-        threshold_problem = context._new_child_problem(
-            deepcopy(context._default_bounder.dag),
-            number_values,
-        )
-
-        for step in context._operation_log:
-            method = step["method"]
-            if method in {"set_estimand", "set_ate", "load_data", "read_data"}:
-                continue
-            getattr(threshold_problem, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
-
-        threshold_problem.set_estimand(
-            threshold_problem.p(f"{dep}({ind}={treatment_value})=1", cond=cond)
-        )
-
-        for step in context._operation_log:
-            method = step["method"]
-            call_kwargs = deepcopy(step["kwargs"])
-            if method == "load_data":
-                if call_kwargs.get("raw") is not None:
-                    call_kwargs["raw"] = context._threshold_raw_data(call_kwargs["raw"], dep, cutoff, "geq")
-                elif call_kwargs.get("summary") is not None:
-                    call_kwargs["summary"] = context._threshold_summary_data(
-                        call_kwargs["summary"], dep, cutoff, "geq"
-                    )
-                threshold_problem.load_data(**call_kwargs)
-            elif method == "read_data":
-                raw = call_kwargs.get("raw")
-                if raw is None:
-                    raise ValueError("Continuous-outcome thresholding requires read_data(raw=...).")
-                call_kwargs["raw"] = context._threshold_raw_data(raw, dep, cutoff, "geq")
-                threshold_problem.read_data(**call_kwargs)
-
-        return threshold_problem
+        child = self._outcome_problem(binary_outcome=dep)
+        child.set_estimand(child.p(f"{dep}({ind}={treatment_value})=1", cond=cond))
+        self._replay_data(child, outcome=dep, cutoff=cutoff)
+        return child
 
     def _solve_continuous_outcome_ate_conservative_threshold(self, **solve_kwargs):
         context = self.problem
@@ -676,7 +583,6 @@ class ContinuousOutcomeWorkflow:
         return out
 
     def _threshold_raw_data(self, datam, outcome, cutoff, direction):
-        context = self.problem
         if outcome not in datam.columns:
             raise KeyError(f"Outcome '{outcome}' not found in data columns.")
         out = datam.copy(deep=True)
@@ -689,65 +595,27 @@ class ContinuousOutcomeWorkflow:
         return out
 
     def _threshold_summary_data(self, datam, outcome, cutoff, direction):
-        context = self.problem
         if "prob" not in datam.columns:
             raise ValueError("Summary data must include a 'prob' column.")
-        out = context._threshold_raw_data(datam, outcome, cutoff, direction)
+        out = self._threshold_raw_data(datam, outcome, cutoff, direction)
         group_cols = [c for c in out.columns if c != "prob"]
         return out.groupby(group_cols, dropna=False, sort=False, as_index=False)["prob"].sum()
 
     def _get_threshold_source_values(self, outcome):
-        context = self.problem
-        for step in context._operation_log:
-            if step["method"] == "read_data":
-                raw = step["kwargs"].get("raw")
-                if raw is not None and outcome in raw.columns:
-                    return sorted(pd.Series(raw[outcome]).dropna().unique().tolist())
-            if step["method"] == "load_data":
-                raw = step["kwargs"].get("raw")
-                summary = step["kwargs"].get("summary")
-                if raw is not None and outcome in raw.columns:
-                    return sorted(pd.Series(raw[outcome]).dropna().unique().tolist())
-                if summary is not None and outcome in summary.columns:
-                    return sorted(pd.Series(summary[outcome]).dropna().unique().tolist())
+        for step in self.problem._operation_log:
+            if step["method"] not in {"read_data", "load_data"}:
+                continue
+            for source in ("raw", "summary"):
+                data = step["kwargs"].get(source)
+                if data is not None and outcome in data.columns:
+                    return sorted(data[outcome].dropna().unique().tolist())
         raise ValueError(f"Could not infer thresholds because no data source contains outcome '{outcome}'.")
 
     def _build_threshold_problem(self, ind, dep, cutoff, direction):
-        context = self.problem
-        threshold_number_values = deepcopy(context._default_bounder.number_values)
-        threshold_number_values[dep] = 2
-        threshold_problem = context._new_child_problem(
-            deepcopy(context._default_bounder.dag),
-            threshold_number_values,
-        )
-
-        for step in context._operation_log:
-            method = step["method"]
-            if method in {"set_estimand", "set_ate", "load_data", "read_data"}:
-                continue
-            getattr(threshold_problem, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
-
-        threshold_problem.set_ate(ind, dep)
-
-        for step in context._operation_log:
-            method = step["method"]
-            call_kwargs = deepcopy(step["kwargs"])
-            if method == "load_data":
-                if call_kwargs.get("raw") is not None:
-                    call_kwargs["raw"] = context._threshold_raw_data(call_kwargs["raw"], dep, cutoff, direction)
-                elif call_kwargs.get("summary") is not None:
-                    call_kwargs["summary"] = context._threshold_summary_data(
-                        call_kwargs["summary"], dep, cutoff, direction
-                    )
-                threshold_problem.load_data(**call_kwargs)
-            elif method == "read_data":
-                raw = call_kwargs.get("raw")
-                if raw is None:
-                    raise ValueError("Threshold outcome simplification requires read_data(raw=...).")
-                call_kwargs["raw"] = context._threshold_raw_data(raw, dep, cutoff, direction)
-                threshold_problem.read_data(**call_kwargs)
-
-        return threshold_problem
+        child = self._outcome_problem(binary_outcome=dep)
+        child.set_ate(ind, dep)
+        self._replay_data(child, outcome=dep, cutoff=cutoff, direction=direction)
+        return child
 
     def solve_discrete_outcome_thresholds(
         self,
@@ -758,7 +626,7 @@ class ContinuousOutcomeWorkflow:
         **solve_kwargs,
     ):
         context = self.problem
-        support = context._get_threshold_source_values(dep)
+        support = self._get_threshold_source_values(dep)
         if len(support) < 2:
             raise ValueError(f"Outcome '{dep}' must have at least two support points.")
         if thresholds is None:
@@ -769,7 +637,7 @@ class ContinuousOutcomeWorkflow:
 
         results = {}
         for cutoff in thresholds:
-            threshold_problem = context._build_threshold_problem(ind, dep, cutoff, direction)
+            threshold_problem = self._build_threshold_problem(ind, dep, cutoff, direction)
             results[cutoff] = threshold_problem.solve(**deepcopy(solve_kwargs))
 
         return {

@@ -87,6 +87,29 @@ def get_summary_from_raw(datam, do=None):
     )
 
 
+def read_probability_table(summary, raw, do, sizes):
+    """Read a summary or compute one from rows, preserving intervention arms."""
+    source = summary if summary is not None else raw
+    if source is None:
+        raise ValueError("Data was not introduced!")
+    frame = source if isinstance(source, pd.DataFrame) else pd.read_csv(source)
+    if summary is not None:
+        return frame, do
+    if do:
+        frame, do = normalize_raw_do(frame, do, sizes)
+    return get_summary_from_raw(frame, do=do), do
+
+
+def group_probability_table(data, observed, cond):
+    """Align each denominator with its cell after sorting and combining duplicate rows."""
+    frame = data if isinstance(data, pd.DataFrame) else pd.read_csv(data)
+    columns = [name for name in frame.columns if name in observed]
+    table = frame[columns + ["prob"]]
+    grouped = table.groupby(columns)["prob"].sum().reset_index()
+    conditions = grouped[list(cond)] if len(cond) else []
+    return table, grouped, columns, conditions
+
+
 def multiply_matrix_gaussian(q, mu, sigma_inv):
     if len(q) != len(mu):
         " Q and mu have different sizes"

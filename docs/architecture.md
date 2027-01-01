@@ -208,26 +208,24 @@ result = ScipBackend().solve(numeric, verbose=False)
 
 ## Orchestration and ownership
 
-`causalProblem` is the backward-compatible owner of declarations, loaded data,
-operation history, and bounders. Its private forwarding methods preserve
-existing signatures and monkeypatch points while delegating algorithms to:
+`causalProblem` owns the declarations, input data, operation history and
+registered bounders. It routes each solve to the relevant workflow.
 
-- `workflows.continuous`: discretization, category/threshold problem construction,
-  and continuous-outcome aggregation.
-- `workflows.inference`: covariate handling, subsampling, confidence intervals,
-  and parallel replication orchestration.
-- `workflows.replay`: input snapshots, operation recording, and replay setup.
+- `workflows.continuous` sets up outcome models and combines their bounds.
+- `workflows.inference` chooses between symbolic inference and numerical
+  subsampling, then manages replications and diagnostics.
+- `workflows.replay` records input snapshots, reconstructs models and solves
+  full-sample point estimates for `read_data`.
 
-Each service has an explicit owning problem; it does not import the
-`causalProblem` class or create a second copy of analysis state. Deepcopy and
-pickle tests verify that copied services point to the copied owner. Shared
-statistical/data helpers live in `data_utils.py`, so `Bounder` no longer imports
-its orchestrator. Old helper import locations remain compatibility re-exports.
+Each workflow holds a reference to its owning problem. Copy and pickle
+tests verify that the reference points to the new owner after copying.
+Workflow helpers call each other directly. Private forwarding methods may
+change as the implementation evolves.
 
-The facade is roughly 680 lines instead of 2,250; moving algorithms does not
-by itself make them pure. Mutable user-facing configuration and compatibility
-forwarding intentionally remain. The workflows can be narrowed further into
-smaller functions without changing the mathematical or backend contracts.
+`Bounder` converts grouped data into constraints, compiles the program and
+returns the numerical endpoints. The shared helpers in `data_utils.py`
+derive conditioning values from the same grouped rows as the cell
+probabilities. This keeps the equations invariant to input row order.
 
 ## Verification and limits
 

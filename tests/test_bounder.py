@@ -347,3 +347,30 @@ def test_conditional_bounds_match_observed_stratum(estimand, expected):
     for endpoint in bounds[:2]:
         assert endpoint["primal"] == pytest.approx(expected)
         assert endpoint["dual"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("loader", ["load_data", "load_data_gaussian", "load_data_kl"])
+def test_conditional_equations_follow_grouped_rows(loader):
+    """P(Y|D) uses the matching denominator after reordering or splitting a cell."""
+    if loader != "load_data":
+        pytest.importorskip("scipy")
+        pytest.importorskip("statsmodels")
+    table = pd.DataFrame({"D": [0, 0, 1, 1], "Y": [0, 1, 0, 1], "prob": [.8, .2, .3, .7]})
+    shuffled = table.iloc[[2, 0, 3, 1, 0]].copy()
+    shuffled.loc[shuffled.index == 0, "prob"] = .4
+    models = []
+    for data in (table, shuffled):
+        model = Bounder(DAG("D -> Y"))
+        options = {} if loader == "load_data" else {"N": 1000}
+        getattr(model, loader)(data, cond=["D"], optimize=False, **options)
+        models.append(model)
+    assert models[0].constraints == models[1].constraints
+    if loader == "load_data":
+        for model in models:
+            # Give both conditioning groups substantial mass for the numerical solve.
+            model.load_data(pd.DataFrame({"D": [0, 1], "prob": [.5, .5]}))
+            model.set_ate("D", "Y")
+            result = model.solve(verbose_result=False, theta=-1)
+            for side in ("lb", "ub"):
+                for kind in ("primal", "dual"):
+                    assert result[f"point {side} {kind}"] == pytest.approx(.5, abs=1e-5)

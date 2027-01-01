@@ -74,3 +74,10 @@ class SolverResult:
                     status = "converged"
         return dict(status=status, lower=lower, upper=upper, outer=interval,
                     tolerance=float(tolerance))
+
+
+def print_point_bounds(result):
+    """Display the common numerical endpoints for point and interval solves."""
+    print("Point estimates\n")
+    print(f"Dual: [{result['point lb dual']}, {result['point ub dual']}]")
+    print(f"Primal: [{result['point lb primal']}, {result['point ub primal']}]")

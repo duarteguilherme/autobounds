@@ -2,6 +2,12 @@
 
 ## 1.0.0 — unreleased
 
+- Align conditioning values with their grouped probability rows in
+  `load_data`, `load_data_gaussian` and `load_data_kl`. Rerun conditional
+  analyses if the input rows were unsorted or included repeated cells.
+- Use the response index for `Parser.is_active` and share model setup
+  across outcome and inference workflows.
+
 - Add [joint bounds for continuous outcomes](docs/continuous-outcomes.md)
   with a prespecified range or bin edges. Correct the control-arm weights
   in `ymax_ymin`, preserve ties and label sample-based approximations.
