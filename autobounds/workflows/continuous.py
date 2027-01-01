@@ -1,8 +1,57 @@
 """ContinuousOutcomeWorkflow: algorithms operating on an explicit owning problem."""
 from copy import deepcopy
+from operator import index
+import warnings
 import numpy as np
 import pandas as pd
 from ..Bounder import Bounder
+
+
+def continuous_grid(count, outcome_range, bin_edges):
+    """Validate a fixed partition of the support, including both endpoints."""
+    if count is not None:
+        if isinstance(count, bool) or index(count) < 2:
+            raise ValueError("continuous_bins must be an integer of at least two")
+        count = index(count)
+    if outcome_range is not None:
+        bounds = np.asarray(outcome_range, dtype=float)
+        if (bounds.shape != (2,) or not np.isfinite(bounds).all()
+                or bounds[0] >= bounds[1]):
+            raise ValueError("outcome_range must give finite increasing lower and upper limits")
+    if bin_edges is not None:
+        edges = np.asarray(bin_edges, dtype=float)
+        if (edges.ndim != 1 or len(edges) < 3 or not np.isfinite(edges).all()
+                or not np.all(edges[1:] > edges[:-1])):
+            raise ValueError("bin_edges must give at least three finite strictly increasing edges")
+        if count is not None and count != len(edges) - 1:
+            raise ValueError("continuous_bins must match the number of intervals in bin_edges")
+        if outcome_range is not None and not np.array_equal(edges[[0, -1]], bounds):
+            raise ValueError("bin_edges must span the declared outcome_range")
+    elif outcome_range is not None:
+        edges = np.linspace(*bounds, (count or 5) + 1)
+        if not np.all(edges[1:] > edges[:-1]):
+            raise ValueError("Cannot represent distinct bin edges for this outcome_range")
+    else:
+        return count or 5, None
+    if not np.isfinite(float(edges[-1]) - float(edges[0])):
+        raise ValueError("The outcome range must have finite width")
+    return len(edges) - 1, tuple(map(float, edges))
+
+
+def _empirical_codes(values, count):
+    """Choose cuts near empirical quantiles without ever separating ties."""
+    unique, inverse, frequency = np.unique(values, return_inverse=True, return_counts=True)
+    count = min(count, len(unique))
+    if count < 2:
+        raise ValueError("Constant observed outcomes require outcome_range or bin_edges")
+    cumulative = frequency.cumsum()[:-1]
+    targets = np.arange(1, count) * len(values) / count
+    right = np.searchsorted(cumulative, targets).clip(max=len(cumulative)-1)
+    left = np.maximum(0, right-1)
+    nearest = np.where(abs(cumulative[left]-targets) <= abs(cumulative[right]-targets), left, right)
+    # Consecutive quantiles may pick the same boundary at a large mass point.
+    cuts = np.unique(nearest) + 1
+    return np.searchsorted(cuts, inverse, side="right")
 
 
 def _ci_metadata(*results):
@@ -50,50 +99,33 @@ class ContinuousOutcomeWorkflow:
 
         out = datam.copy(deep=True)
         values = pd.to_numeric(out[outcome], errors="raise")
-        non_missing = values.dropna()
-        if non_missing.shape[0] == 0:
-            raise ValueError(f"Continuous outcome '{outcome}' has no observed values.")
-        y_min = float(non_missing.min())
-        y_max = float(non_missing.max())
-        if np.isclose(y_min, y_max):
-            normalized = pd.Series(np.zeros(out.shape[0], dtype=float), index=out.index)
+        values = values.to_numpy(dtype=float, na_value=np.nan)
+        if not len(values) or not np.isfinite(values).all():
+            raise ValueError("Continuous outcomes require nonempty, finite observations")
+        edges = context.bin_edges
+        if edges is not None:
+            if values.min() < edges[0] or values.max() > edges[-1]:
+                raise ValueError("Observed outcome outside the declared bin_edges or outcome_range")
+            codes = np.searchsorted(edges[1:-1], values, side="right")
+            # Preserve empty bins. The support, including its tails, is prespecified.
+            lower, upper = edges[:-1], edges[1:]
         else:
-            normalized = (values - y_min) / (y_max - y_min)
-
-        n_unique = int(non_missing.nunique())
-        n_bins_target = max(1, min(int(context.continuous_bins), n_unique))
-        if n_bins_target == 1:
-            codes = pd.Series(np.zeros(out.shape[0], dtype=int), index=out.index)
-        else:
-            try:
-                codes = pd.qcut(normalized.rank(method="first"), q=n_bins_target, labels=False, duplicates="drop")
-            except ValueError:
-                codes = pd.Series(np.zeros(out.shape[0], dtype=int), index=out.index)
-        codes = pd.Series(codes, index=out.index).astype("Int64")
-        unique_codes = sorted(codes.dropna().unique().tolist())
-        if len(unique_codes) == 0:
-            raise ValueError(f"Failed to construct bins for continuous outcome '{outcome}'.")
-
-        code_map = {int(raw_code): idx for idx, raw_code in enumerate(unique_codes)}
-        remapped = codes.map(code_map).astype(int)
-        out[outcome] = remapped
-
-        bin_specs = []
-        for raw_code in unique_codes:
-            new_code = code_map[int(raw_code)]
-            mask = remapped == new_code
-            orig_vals = values.loc[mask]
-            norm_vals = normalized.loc[mask]
-            bin_specs.append(
-                {
-                    "bin": int(new_code),
-                    "ymin": float(orig_vals.min()),
-                    "ymax": float(orig_vals.max()),
-                    "normalized_ymin": float(norm_vals.min()),
-                    "normalized_ymax": float(norm_vals.max()),
-                }
-            )
-
+            if any(s["method"] in ("load_data", "read_data") for s in context._operation_log):
+                raise ValueError("Multiple continuous samples require common fixed bin_edges or outcome_range")
+            codes = _empirical_codes(values, context.continuous_bins)
+            lower = np.full(codes.max()+1, np.inf)
+            upper = np.full(codes.max()+1, -np.inf)
+            np.minimum.at(lower, codes, values)
+            np.maximum.at(upper, codes, values)
+        out[outcome] = codes
+        origin = float(lower[0])
+        span = float(upper[-1]) - origin
+        bin_specs = [
+            dict(bin=i, ymin=float(lo), ymax=float(hi),
+                 normalized_ymin=(float(lo)-origin)/span,
+                 normalized_ymax=(float(hi)-origin)/span)
+            for i, (lo, hi) in enumerate(zip(lower, upper))
+        ]
         object.__setattr__(context, "_continuous_bin_specs", bin_specs)
         return out
 
@@ -194,19 +226,19 @@ class ContinuousOutcomeWorkflow:
         context = self.problem
         if context._continuous_bin_specs is None or len(context._continuous_bin_specs) < 2:
             raise ValueError("Continuous-outcome threshold aggregation requires at least two bins.")
-        if context.continuous_method in {"ymax_ymin", "conservative", "conservative_threshold"}:
+        if context.continuous_method in {"joint", "ymax_ymin", "conservative", "conservative_threshold"}:
             lower_representatives = [float(spec["ymin"]) for spec in context._continuous_bin_specs]
             upper_representatives = [float(spec["ymax"]) for spec in context._continuous_bin_specs]
         elif context.continuous_method == "midpoint":
             midpoints = [
-                0.5 * (float(spec["ymin"]) + float(spec["ymax"]))
+                0.5 * float(spec["ymin"]) + 0.5 * float(spec["ymax"])
                 for spec in context._continuous_bin_specs
             ]
             lower_representatives = midpoints
             upper_representatives = midpoints
         else:
             raise ValueError(
-                "continuous_method must be one of {'ymax_ymin', 'midpoint', 'conservative', 'conservative_threshold'}."
+                "continuous_method must be one of {'joint', 'ymax_ymin', 'midpoint', 'conservative', 'conservative_threshold'}."
             )
         weights = []
         for idx in range(1, len(lower_representatives)):
@@ -221,7 +253,11 @@ class ContinuousOutcomeWorkflow:
             )
         return lower_representatives, upper_representatives, weights
 
-    def _build_continuous_weighted_problem(self, ind, dep, representatives, cond=None):
+    def _build_continuous_weighted_problem(self, ind, dep, representatives, cond=None,
+                                           control_scores=None):
+        """Optimize both intervention means against a single feasible response law."""
+        if control_scores is None:
+            control_scores = representatives
         context = self.problem
         number_values = deepcopy(context._default_bounder.number_values)
         weighted_problem = context._new_child_problem(
@@ -235,11 +271,14 @@ class ContinuousOutcomeWorkflow:
                 continue
             getattr(weighted_problem, method)(*deepcopy(step["args"]), **deepcopy(step["kwargs"]))
 
+        # Subtract one common origin to avoid cancellation for large offsets.
+        origin = min(representatives[0], control_scores[0])
         query = None
         for level, weight in enumerate(representatives):
             term = (
-                weighted_problem.p(f"{dep}({ind}=1)={level}", cond=cond) * float(weight)
-                - weighted_problem.p(f"{dep}({ind}=0)={level}", cond=cond) * float(weight)
+                weighted_problem.p(f"{dep}({ind}=1)={level}", cond=cond) * float(weight - origin)
+                - weighted_problem.p(f"{dep}({ind}=0)={level}", cond=cond)
+                * float(control_scores[level] - origin)
             )
             query = term if query is None else query + term
         weighted_problem.set_estimand(query)
@@ -285,6 +324,27 @@ class ContinuousOutcomeWorkflow:
         return component_problem
 
     def _solve_continuous_outcome_ate(self, **solve_kwargs):
+        context = self.problem
+        fixed = context.bin_edges is not None
+        midpoint = context.continuous_method == "midpoint"
+        if not fixed:
+            warnings.warn("Using sample-derived bins. Observed extrema do not establish "
+                          "potential-outcome support. Supply outcome_range or bin_edges "
+                          "for joint bounds.", UserWarning, stacklevel=3)
+        elif solve_kwargs.get("ci") and context.continuous_method not in ("joint", "ymax_ymin"):
+            warnings.warn("These intervals are not calibrated for joint continuous ATE bounds. "
+                          "Use continuous_method='joint' for fixed-grid inference.",
+                          UserWarning, stacklevel=3)
+        result = self._solve_binned_ate(**solve_kwargs)
+        result["continuous_bins"] = len(context._continuous_bin_specs)
+        result["bin_edges"] = list(context.bin_edges) if fixed else None
+        result["outcome_range"] = list(context.outcome_range) if fixed else None
+        result["outcome_interpretation"] = (
+            "midpoint_approximation" if midpoint else
+            "outer_bounds" if fixed else "sample_extrema_approximation")
+        return result
+
+    def _solve_binned_ate(self, **solve_kwargs):
         context = self.problem
         if context._continuous_estimand is None or context._continuous_estimand.get("kind") != "ate":
             raise ValueError("Continuous-outcome solve currently supports set_ate(...) only.")
@@ -336,9 +396,9 @@ class ContinuousOutcomeWorkflow:
                 out["dgps"] = weighted_result["dgps"]
             return out
 
-        if context.continuous_method not in {"ymax_ymin", "conservative"}:
+        if context.continuous_method not in {"joint", "ymax_ymin"}:
             raise ValueError(
-                "continuous_method must be one of {'ymax_ymin', 'midpoint', 'conservative', 'conservative_threshold'}."
+                "continuous_method must be one of {'joint', 'ymax_ymin', 'midpoint', 'conservative', 'conservative_threshold'}."
             )
 
         lower_problem = context._build_continuous_weighted_problem(
@@ -346,15 +406,22 @@ class ContinuousOutcomeWorkflow:
             dep,
             lower_representatives,
             cond=cond,
+            control_scores=upper_representatives,
         )
         upper_problem = context._build_continuous_weighted_problem(
             ind,
             dep,
             upper_representatives,
             cond=cond,
+            control_scores=lower_representatives,
         )
-        lower_result = lower_problem.solve(**deepcopy(subsolve_kwargs))
-        upper_result = upper_problem.solve(**deepcopy(subsolve_kwargs))
+        fixed_ci = want_ci and context.bin_edges is not None
+        if fixed_ci:
+            from .continuous_inference import paired_intervals
+            lower_result, upper_result = paired_intervals((lower_problem, upper_problem), solve_kwargs)
+        else:
+            lower_result = lower_problem.solve(**deepcopy(subsolve_kwargs))
+            upper_result = upper_problem.solve(**deepcopy(subsolve_kwargs))
 
         out = {
             "point lb dual": float(lower_result["point lb dual"]),
@@ -376,6 +443,12 @@ class ContinuousOutcomeWorkflow:
             out["97.5% ub bounds"] = float(upper_result["97.5% ub bounds"])
             out["99% ub bounds"] = float(upper_result["99% ub bounds"])
             out.update(_ci_metadata(lower_result, upper_result))
+            if fixed_ci:
+                from .continuous_inference import describe_pair
+                describe_pair(out, lower_result, upper_result, context.outcome_range)
+                if solve_kwargs.get("verbose_result", True):
+                    print(f"Fixed-grid inference uses {out['ci method']}. "
+                          f"{out['inference']['coverage_note']}")
         if want_dgps:
             out["dgps"] = {
                 "lower": lower_result["dgps"]["lower"],

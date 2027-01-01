@@ -36,6 +36,21 @@ For multivalued outcomes, the conditional mean now conditions every term.
 Earlier results could mix conditional and marginal probabilities. Rerun
 affected analyses, including those using a negative conditional sign.
 
+## Multivalued ATEs
+
+Earlier versions of `set_ate("D", "Y")` compared the probability of Y = 1
+even when Y had more than two levels. For a discrete outcome the default
+now compares means using all declared category codes. Binary results
+are unchanged. Review earlier multivalued analyses to choose the intended
+scale. Use `outcome_values=[0, 10, 50, 100]` for four categories with those
+scores, or `outcome_values=[0, 1, 0, 0]` to retain the old four-category
+contrast. For any number of categories the old contrast can also be written
+as an explicit query on a fresh model.
+
+```python
+problem.set_estimand(problem.p("Y(D=1)=1") - problem.p("Y(D=0)=1"))
+```
+
 ## Script entry points
 
 SCIP solving now starts workers using multiprocessing's spawn mechanism.

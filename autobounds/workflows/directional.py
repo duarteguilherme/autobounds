@@ -298,7 +298,12 @@ def try_directional(context, options):
         else:
             print(f"Found {envelope.get('family', 'affine')} bounds. Running Fang–Santos "
                   f"directional delta inference with {draws:,} Gaussian draws.", flush=True)
-    result = _intervals(envelope, draws, options.get("seed"), kappa)
+    return finish_directional(context, envelope, draws, options.get("seed"), kappa, verbose), None
+
+
+def finish_directional(context, envelope, draws, seed, kappa, verbose):
+    """Calibrate a verified envelope and report its compatibility diagnostics."""
+    result = _intervals(envelope, draws, seed, kappa)
     violations = envelope["violations"]
     compatible = not any(violations.values())
     result["empirically_compatible"] = compatible
@@ -325,4 +330,4 @@ def try_directional(context, options):
             print("Vertex feasibility must remain stable. Coverage can be conservative at ties.")
         print("Assumes independent multinomial samples and stable cell probabilities.")
         print(result["inference"]["coverage_note"])
-    return result, None
+    return result

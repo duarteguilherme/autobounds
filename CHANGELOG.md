@@ -2,6 +2,18 @@
 
 ## 1.0.0 — unreleased
 
+- Add [joint bounds for continuous outcomes](docs/continuous-outcomes.md)
+  with a prespecified range or bin edges. Correct the control-arm weights
+  in `ymax_ymin`, preserve ties and label sample-based approximations.
+  Use paired directional delta inference when both fixed-grid objectives
+  admit affine formulas and paired corrected subsampling otherwise.
+
+- Correct `set_ate` for discrete outcomes with more than two categories.
+  Numerical and symbolic models now compare mean category scores under
+  treatment 1 and 0. Supply `outcome_values` to change the scale. See the
+  [migration guide](docs/migration-0.1.md#multivalued-ates) to reproduce
+  the previous category-1 risk difference.
+
 - Reserve Fang–Santos inference for affine bounds and supported
   linear-fractional targets. Default to corrected subsampling for
   multilinear targets. Offer the separate conservative vertex method

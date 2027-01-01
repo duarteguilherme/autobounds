@@ -1,6 +1,7 @@
 from .complexity import DEFAULT_MAX_PARAMETERS, prefer_marginals
 from .Q import Query, Q, sub_list
 from .Program import MISSING_ESTIMAND, Program
+from .outcome import ate_query, outcome_scores
 from .DAG import DAG
 from .Parser import Parser
 import numpy as np
@@ -232,11 +233,16 @@ class Bounder:
             result = result + Q(i) * self.p(f"{event}={i}", cond)
         return result
 
-    def set_ate(self, ind, dep, cond = None):
-        """ Recipe for declaring ATEs"""
-        query = self.p(f'{dep}({ind}=1)=1', cond = cond) - self.p(f'{dep}({ind}=0)=1', cond = cond) 
-        self.set_estimand(query)
-    
+    def set_ate(self, ind, dep, cond=None, *, outcome_values=None):
+        """Contrast mean outcome scores under treatment 1 and 0.
+
+        Scores default to the category codes 0 through K-1. Supply one
+        outcome_values entry per code to express the effect in other units.
+        """
+        scores = outcome_scores(self.number_values[dep], outcome_values)
+        self.set_estimand(ate_query(self, ind, dep, scores, cond))
+        self._ate_span = max(scores) - min(scores)
+
     def write_program(self, *, preserve_rows=False):
         """Build a program, allowing constraint inspection before setting an estimand."""
         program = Program()
@@ -570,6 +576,7 @@ class Bounder:
         P(Y|X) = P(Y,X)/P(X) = objvar, then P(Y,X) - P(X) * objvar = 0
         """
         self.estimand = estimand
+        self._ate_span = None
         self._has_denominator = div is not None or getattr(estimand, "_cond", None) is not None
         self.add_prob_constraints()
         if div is None:

@@ -104,6 +104,55 @@ Constant tautologies are recognized exactly from their decimal tokens. False
 relations are retained for SCIP to evaluate with its normal feasibility tolerance. For new single-problem
 code, `Bounder` can replace `causalProblem` in this example.
 
+### Outcomes with more than two levels
+
+For a discrete outcome, `set_ate("D", "Y")` contrasts the mean under D = 1
+with the mean under D = 0. Declare the number of levels in `number_values`.
+The default scores are the integer codes 0 through K−1. For binary Y,
+this gives the usual risk difference.
+
+Use `outcome_values` when the distances between codes have a different
+meaning. The data still contain integer codes. Entry k gives the numerical
+score for code k, including when the lowest score is negative.
+
+```python
+import pandas as pd
+from autobounds import DAG, causalProblem
+
+problem = causalProblem(DAG("D -> Y"), number_values={"Y": 4})
+problem.read_data(pd.DataFrame({"D": [0, 0, 1, 1], "Y": [0, 1, 2, 3]}))
+problem.set_ate("D", "Y", outcome_values=[0, 10, 50, 100])
+result = problem.solve(verbose_result=False)
+print(result["point lb dual"], result["point ub dual"])  # 70, 70
+```
+
+The two arm means are 75 and 5. With the default codes the difference
+would be 2. For unordered categories choose a meaningful contrast. For
+example, `outcome_values=[0, 1, 0, 0]` gives the risk difference for
+category 1. The same score convention applies to `SymbolicProblem.set_ate`.
+The separate `identify_ate` shortcut requires a binary outcome.
+
+### Bounded continuous outcomes
+
+Supply a defensible outcome range or the complete list of bin edges to
+obtain joint outer bounds for the mean difference.
+
+```python
+problem = causalProblem(DAG("D -> Y"), continuous_outcome="Y",
+                        outcome_range=(0, 100), continuous_bins=5)
+problem.read_data(data)
+problem.set_ate("D", "Y")
+result = problem.solve()
+print(result["outcome_interpretation"], result["bin_edges"])
+```
+
+For unequal intervals use `bin_edges=[0, 10, 30, 60, 100]` in place of
+the range and count. With prespecified edges, use `problem.solve(ci=True)`
+for paired inference on the two outer bounds. Without a declared grid,
+the default remains a midpoint approximation. See
+[continuous outcomes](docs/continuous-outcomes.md)
+for assumptions, alternative methods and inference limitations.
+
 ### Before building a large model
 
 Use `dag.complexity(number_values)` to inspect the size of the full model.

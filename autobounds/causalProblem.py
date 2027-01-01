@@ -1,4 +1,4 @@
-from .workflows.continuous import ContinuousOutcomeWorkflow
+from .workflows.continuous import ContinuousOutcomeWorkflow, continuous_grid
 from .workflows.inference import InferenceWorkflow
 from .workflows.replay import ReplayWorkflow
 from .data_utils import (
@@ -100,7 +100,7 @@ class causalProblem:
         "_used_discrete_covariate_path",
         "_covariate_support_size",
         "continuous_outcome",
-        "continuous_bins",
+        "continuous_bins", "outcome_range", "bin_edges",
         "continuous_method",
         "_continuous_outcome_name",
         "_continuous_estimand",
@@ -112,18 +112,29 @@ class causalProblem:
         dag,
         number_values = None,
         continuous_outcome = False,
-        continuous_bins = 5,
-        continuous_method = "midpoint",
+        continuous_bins = None,
+        continuous_method = None,
         *,
+        outcome_range=None,
+        bin_edges=None,
         max_parameters=DEFAULT_MAX_PARAMETERS,
         response_formulation="auto",
     ):
         from .Bounder import Bounder
+        if not continuous_outcome and (outcome_range is not None or bin_edges is not None):
+            raise ValueError("outcome_range and bin_edges require continuous_outcome")
+        continuous_bins, edges = continuous_grid(continuous_bins, outcome_range, bin_edges)
+        self.bin_edges = edges
+        self.outcome_range = (edges[0], edges[-1]) if edges is not None else None
+        if continuous_method is None:
+            continuous_method = "joint" if edges is not None else "midpoint"
+        if continuous_method == "joint" and edges is None:
+            raise ValueError("Joint bounds require outcome_range or bin_edges")
         if continuous_method == "conservative_binarized":
             continuous_method = "conservative_threshold"
-        if continuous_method not in {"ymax_ymin", "midpoint", "conservative", "conservative_threshold"}:
+        if continuous_method not in {"joint", "ymax_ymin", "midpoint", "conservative", "conservative_threshold"}:
             raise ValueError(
-                "continuous_method must be one of {'ymax_ymin', 'midpoint', 'conservative', 'conservative_threshold'}."
+                "continuous_method must be one of {'joint', 'ymax_ymin', 'midpoint', 'conservative', 'conservative_threshold'}."
             )
         if isinstance(continuous_outcome, str):
             continuous_outcome_name = continuous_outcome
@@ -131,6 +142,9 @@ class causalProblem:
         else:
             continuous_outcome_name = None
             continuous_outcome_flag = bool(continuous_outcome)
+        if edges is not None and continuous_outcome_name is not None:
+            number_values = dict(number_values or {})
+            number_values[continuous_outcome_name] = continuous_bins
         self._max_parameters = max_parameters
         self._response_formulation = response_formulation
         default = Bounder(dag, number_values, max_parameters=max_parameters,
@@ -198,8 +212,10 @@ class causalProblem:
     def _continuous_threshold_weights(self):
         return self._continuous_workflow._continuous_threshold_weights()
 
-    def _build_continuous_weighted_problem(self, ind, dep, representatives, cond=None):
-        return self._continuous_workflow._build_continuous_weighted_problem(ind, dep, representatives, cond)
+    def _build_continuous_weighted_problem(self, ind, dep, representatives, cond=None,
+                                           control_scores=None):
+        return self._continuous_workflow._build_continuous_weighted_problem(
+            ind, dep, representatives, cond, control_scores)
 
     def _build_continuous_component_problem(self, ind, dep, treatment_value, representatives, cond=None):
         return self._continuous_workflow._build_continuous_component_problem(ind, dep, treatment_value, representatives, cond)
@@ -499,18 +515,17 @@ class causalProblem:
         return out
 
     def set_ate(self, *args, **kwargs):
-        if len(args) >= 2:
-            ind, dep = args[0], args[1]
-        else:
-            ind = kwargs.get("ind")
-            dep = kwargs.get("dep")
-        cond = kwargs.get("cond", None)
-        if len(args) >= 3:
-            cond = args[2]
-
+        """Set a mean difference. For discrete Y, outcome_values[k] scores category k."""
+        if self.continuous_outcome and kwargs.get("outcome_values") is not None:
+            raise ValueError("outcome_values applies only to discrete outcomes")
         if self.continuous_outcome:
+            bound = inspect.signature(self._default_bounder.set_ate).bind(*args, **kwargs)
+            ind, dep = bound.arguments["ind"], bound.arguments["dep"]
+            cond = bound.arguments.get("cond")
             if self._continuous_outcome_name is None:
                 object.__setattr__(self, "_continuous_outcome_name", dep)
+                if self.bin_edges is not None:
+                    self._ensure_default_bounder_number_values(dep, self.continuous_bins)
             if self._continuous_outcome_matches(dep):
                 object.__setattr__(
                     self,
@@ -700,13 +715,19 @@ class causalProblem:
                 and kwargs.get("ci_method") != "kl_subsampling"):
             from .workflows.stratified import solve_adjusted
             return solve_adjusted(self, args, kwargs)
-        if any(name in kwargs for name in ("covariate_target", "covariate_support", "crossfit")):
+        fixed_strata = (self._has_covariates and self.continuous_outcome and self.bin_edges is not None
+                        and self.continuous_method in ("joint", "ymax_ymin"))
+        if ("covariate_support" in kwargs or "crossfit" in kwargs
+                or ("covariate_target" in kwargs and not fixed_strata)):
             raise ValueError("These options require discrete stratified data")
         return self._solve(*args, **kwargs)
 
     def _solve(self, *args, **kwargs):
         # Simple path: one internal bounder, no orchestration requested.
         ci = kwargs.get("ci", False)
+        if self.continuous_outcome and ci and kwargs.get("ci_method") in ("projection", "kl_subsampling"):
+            from .exceptions import UnsupportedModelError
+            raise UnsupportedModelError("Continuous outcomes do not support projection or KL subsampling")
         if ci and kwargs.get("ci_method") == "kl_subsampling":
             from .workflows.kl_subsampling import solve_kl_subsampling
             return solve_kl_subsampling(self, *args, **kwargs)

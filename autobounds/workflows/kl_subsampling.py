@@ -261,10 +261,10 @@ def solve_kl_subsampling(context, *, ci, ci_method, nsamples=1000, alpha=.05,
         raise ValueError("Supply either seed or one rep_seed per draw")
     if maxtime is not None and (maxtime < 0 or not isfinite(maxtime)):
         raise ValueError("maxtime must be finite and nonnegative")
-    if not any(s["method"] == "set_estimand" for s in context._operation_log) and any(
-            s["method"] == "set_ate" for s in context._operation_log):
-        limits = (max(-1., limits[0]) if limits[0] is not None else -1.,
-                  min(1., limits[1]) if limits[1] is not None else 1.)
+    span = getattr(context._default_bounder, "_ate_span", None)
+    if span is not None:
+        limits = (max(-span, limits[0]) if limits[0] is not None else -span,
+                  min(span, limits[1]) if limits[1] is not None else span)
     model, cells, paths, counts, nodes = _compile(context, limits)
     n = int(counts.sum())
     if subsample_size is None:

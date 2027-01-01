@@ -8,6 +8,7 @@ import re
 import sympy as sp
 
 from .Parser import Parser
+from .outcome import ate_query, outcome_scores
 from .Q import Q
 from .exceptions import UnsupportedModelError
 from .linear_response import LinearResponseModel
@@ -185,10 +186,10 @@ class SymbolicProblem:
         self.estimand = self._linear_expression(query)
         return self
 
-    def set_ate(self, ind, dep):
-        """Set P(dep(ind=1)=1) - P(dep(ind=0)=1)."""
-        return self.set_estimand(self.p(f'{dep}({ind}=1)=1') -
-                                 self.p(f'{dep}({ind}=0)=1'))
+    def set_ate(self, ind, dep, *, outcome_values=None):
+        """Contrast mean scores under treatment 1 and 0, defaulting to category codes."""
+        scores = outcome_scores(self.number_values[dep], outcome_values)
+        return self.set_estimand(ate_query(self, ind, dep, scores))
 
     def add_data(self, event, label=None):
         """Declare one available event probability, optionally naming its symbol."""

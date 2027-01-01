@@ -691,15 +691,17 @@ class InferenceWorkflow:
                 return np.partition(errors, rank - 1)[rank - 1]
             return np.quantile(errors, 1 - percent / 1000)
 
-        ate = any(step["method"] == "set_ate" for step in context._operation_log)
+        span = getattr(context._default_bounder, "_ate_span", None)
+        if span is None:
+            span = np.inf
         ci_out = {}
         for tail, low, high in ((25, "2.5%", "97.5%"), (10, "1%", "99%")):
             lower = theta_n_lb - inward_tail(t_lb, tail) / sqrt_n
             upper = theta_n_ub + inward_tail(-t_ub, tail) / sqrt_n
             if np.isneginf(lower):
-                lower = limits[0] if limits[0] is not None else (-1 if ate else -np.inf)
+                lower = limits[0] if limits[0] is not None else -span
             if np.isposinf(upper):
-                upper = limits[1] if limits[1] is not None else (1 if ate else np.inf)
+                upper = limits[1] if limits[1] is not None else span
             ci_out[f"{low} lb bounds"] = float(lower)
             ci_out[f"{high} ub bounds"] = float(upper)
         ci_out["failure_policy"] = policy

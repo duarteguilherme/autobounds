@@ -181,34 +181,16 @@ def test_continuous_outcome_load_data_discretizes_to_five_bins():
     assert specs[-1]["normalized_ymax"] == pytest.approx(1.0)
 
 
-def test_continuous_outcome_solve_aggregates_thresholds_with_endpoint_gaps(monkeypatch):
-    class _FakeWeightedProblem:
-        def __init__(self, representatives):
-            self.representatives = representatives
-
-        def solve(self, **kwargs):
-            base = float(sum(self.representatives))
-            return {
-                "point lb dual": base,
-                "point ub dual": base + 0.5,
-                "point lb primal": base,
-                "point ub primal": base + 0.5,
-            }
-
-    monkeypatch.setattr(
-        causalProblem,
-        "_build_continuous_weighted_problem",
-        lambda self, ind, dep, representatives, cond=None: _FakeWeightedProblem(representatives),
-    )
-
+def test_continuous_outcome_solve_aggregates_thresholds_with_endpoint_gaps():
     problem = causalProblem(DAG("D -> Y"), continuous_outcome=True, continuous_method="ymax_ymin")
     problem.set_ate("D", "Y")
     df = pd.DataFrame({"D": [0, 1] * 10, "Y": np.linspace(10.0, 29.0, 20)})
     problem.load_data(raw=df)
     out = problem.solve(verbose_result=False)
 
-    expected_lb = sum([10.0, 14.0, 18.0, 22.0, 26.0])
-    expected_ub = sum([13.0, 17.0, 21.0, 25.0, 29.0]) + 0.5
+    # Both arms occupy the same bins. Every bin has observed width three.
+    expected_lb = -3.0
+    expected_ub = 3.0
     assert out["point lb dual"] == pytest.approx(expected_lb)
     assert out["point ub dual"] == pytest.approx(expected_ub)
     assert out["point lb primal"] == pytest.approx(expected_lb)
@@ -446,26 +428,7 @@ def test_continuous_outcome_conservative_binarized_alias_maps_to_threshold(monke
     assert out["continuous_method"] == "conservative_threshold"
 
 
-def test_continuous_outcome_ymax_ymin_alias_remains_available(monkeypatch):
-    class _FakeWeightedProblem:
-        def __init__(self, representatives):
-            self.representatives = representatives
-
-        def solve(self, **kwargs):
-            base = float(sum(self.representatives))
-            return {
-                "point lb dual": base,
-                "point ub dual": base + 0.5,
-                "point lb primal": base,
-                "point ub primal": base + 0.5,
-            }
-
-    monkeypatch.setattr(
-        causalProblem,
-        "_build_continuous_weighted_problem",
-        lambda self, ind, dep, representatives, cond=None: _FakeWeightedProblem(representatives),
-    )
-
+def test_continuous_outcome_ymax_ymin_alias_remains_available():
     problem = causalProblem(DAG("D -> Y"), continuous_outcome=True, continuous_method="ymax_ymin")
     problem.set_ate("D", "Y")
     df = pd.DataFrame({"D": [0, 1] * 10, "Y": np.linspace(10.0, 29.0, 20)})
