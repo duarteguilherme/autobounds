@@ -410,7 +410,9 @@ def test_covariate_ci_uses_subsampling_path(monkeypatch):
     problem.read_data(raw=pd.DataFrame({"D": [0, 1], "Y": [0, 1]}), covariates=["D"])
 
     out = problem.solve(ci=True, verbose_result=False)
-    assert out == {"cov_ci": True}
+    assert out["cov_ci"] is True
+    assert out["adjustment"] == "empirical"
+    assert "observed frequencies" in out["adjustment_reason"]
 
 
 def test_covariate_ci_uses_strata_load_data_without_bounder_covariates(monkeypatch):

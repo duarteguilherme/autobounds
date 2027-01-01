@@ -38,10 +38,10 @@ def envelope(formula, probabilities):
     return ((values[:, :a], matrix[:a, 1:]), (-values[:, a:b], -matrix[a:b, 1:]))
 
 
-def _gradient(p, coefficients, roots):
-    """Derivative in nonbaseline logits, including conditional normalization."""
+def logit_gradient(p, coefficients, roots):
+    """All cell logit derivatives, including conditional normalization."""
     if not roots:
-        return (p * (coefficients - coefficients @ p[:, None]))[:, 1:]
+        return p * (coefficients - coefficients @ p[:, None])
     cells = p.reshape(roots, -1)
     margin = cells.sum(axis=1)
     conditional = cells / margin[:, None]
@@ -49,7 +49,12 @@ def _gradient(p, coefficients, roots):
     arm = coefficients[:, roots:].reshape(len(root), roots, -1)
     dm = root - root @ margin[:, None]
     dc = arm - (arm * conditional).sum(axis=2, keepdims=True)
-    return (dm[:, :, None]*cells + dc*conditional).reshape(len(root), -1)[:, 1:]
+    return (dm[:, :, None]*cells + dc*conditional).reshape(len(root), -1)
+
+
+def _gradient(p, coefficients, roots):
+    """Drop the baseline category for the fitted multinomial model."""
+    return logit_gradient(p, coefficients, roots)[:, 1:]
 
 
 def _branches(values, coefficients, p, x, roots, covariance, kappa):

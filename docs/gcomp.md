@@ -2,8 +2,9 @@
 
 Use `adjustment="gcomp"` when you want a regression model to share
 information across covariate values. The existing `read_data` and `solve`
-interface remains in place. Omitting `adjustment` keeps empirical
-[discrete adjustment](discrete-adjustment.md).
+interface remains in place. Omitting `adjustment` enables
+[automatic selection](discrete-adjustment.md#automatic-selection).
+Use `adjustment="gcomp"` explicitly for a custom or sequential estimator.
 
 ## Fit a joint model
 

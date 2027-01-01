@@ -82,7 +82,7 @@ class ReplayWorkflow:
         return {
             "raw": local_kwargs.get("raw", None),
             "covariates": local_kwargs.get("covariates", None),
-            "adjustment": local_kwargs.get("adjustment", "empirical"),
+            "adjustment": local_kwargs.get("adjustment", "auto"),
             "estimator": local_kwargs.get("estimator"),
             "factorization": local_kwargs.get("factorization", "joint"),
             "inference": local_kwargs.get("inference", False),

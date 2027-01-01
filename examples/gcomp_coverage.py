@@ -65,7 +65,8 @@ def trial(settings):
             continue
         if not estimates:
             # Guard against divergence from the public solve dispatch.
-            assert result == model_for(frame, benefit).solve(**options)
+            public = model_for(frame, benefit).solve(**options)
+            assert result == {key: public[key] for key in result}
         lo, hi = result["2.5% lb bounds"], result["97.5% ub bounds"]
         assert np.isfinite([lo, hi]).all() and lo <= hi + 1e-10
         estimates.append((lo <= lower and hi >= upper, hi-lo,

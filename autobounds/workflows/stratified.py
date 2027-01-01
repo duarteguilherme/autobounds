@@ -52,8 +52,8 @@ class StratumFormula:
     split_root: bool
     projections: list
 
-    def evaluate(self, frame, groups):
-        """Return endpoints and a mask of strata certified by the projection."""
+    def counts(self, frame, groups):
+        """Count cells in the projection's order, including unobserved cells."""
         codes = groups.ngroup().to_numpy()
         size = groups.ngroups
         cells = np.ravel_multi_index(
@@ -61,6 +61,12 @@ class StratumFormula:
         width = prod(self.shape)
         counts = np.bincount(codes * width + cells,
                              minlength=size * width).reshape(size, width)
+        return counts
+
+    def evaluate(self, frame, groups):
+        """Return endpoints and a mask of strata certified by the projection."""
+        counts = self.counts(frame, groups)
+        size = len(counts)
         tables = [counts]
         if self.split_root:
             arms = counts.reshape(size, self.shape[0], -1)
@@ -274,7 +280,41 @@ def solve_adjusted(context, args, options):
         if crossfit:
             options["strata_solver"] = "symbolic"
             options["_full_envelope"] = True
-        formula = prepare_formula(context, options)
+        from .directional import SUBSAMPLE_OPTIONS
+        from .stratum_delta import empirical_delta
+
+        method = options.get("ci_method", "auto")
+        explicit = method in ("delta", "directional_delta")
+        controls = SUBSAMPLE_OPTIONS.intersection(options)
+        if options.get("ci") and explicit and controls:
+            raise ValueError(f"Subsampling options conflict with {method}")
+        try_delta = options.get("ci") and (explicit or method == "auto") and not controls
+        settings = options
+        if try_delta:
+            if args:
+                raise ValueError("Use keyword arguments for covariate inference")
+            settings = dict(options, ci_method="auto")
+            if settings.get("strata_solver", "auto") == "auto":
+                settings["strata_solver"] = "symbolic"
+            settings.setdefault("symbolic_timeout", 300)
+        formula = prepare_formula(context, settings)
+        if try_delta:
+            source = next(s["kwargs"] for s in context._operation_log if s["method"] == "read_data")
+            try:
+                result = empirical_delta(formula, source, target, options)
+            except UnsupportedModelError as error:
+                if explicit:
+                    raise
+                options["_symbolic_fallback"] = str(error)
+                options["ci_method"] = "recentered_subsampling"
+                if options.get("verbose_result", True):
+                    print(f"{error}. Using corrected subsampling.", flush=True)
+            else:
+                if options.get("verbose_result", True):
+                    print(f"Adjusted bounds [{result['point lb dual']}, {result['point ub dual']}]")
+                    print(f"Inference uses {result['ci method']}. "
+                          f"{result['inference']['coverage_note']}")
+                return result
         if crossfit and formula is None:
             raise UnsupportedModelError("Cross-fitting requires a complete affine projection")
         options["_strata_formula"] = formula

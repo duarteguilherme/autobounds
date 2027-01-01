@@ -63,6 +63,8 @@ because each conditional score has mean zero given the root. Do not use
 overlapping samples, survey weights or cluster dependence with this
 calibration. Empty empirical cells, conditional input via `cond`, summary
 tables and separate covariate adjustment are outside this path.
+Covariates have dedicated delta methods for [observed group frequencies](discrete-adjustment.md#delta-inference)
+and [joint multinomial regression](gcomp.md).
 Numerical subsampling has its own data requirements.
 
 ## Fractional and multilinear targets

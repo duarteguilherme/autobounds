@@ -573,20 +573,23 @@ class causalProblem:
 
         With external covariates, use adjustment="gcomp" for model-based
         standardization. An optional estimator implements fit and predict_proba.
-        The default empirical adjustment keeps observed strata separate.
+        The default selects frequencies or joint logit from covariate support.
+        Use adjustment="empirical" to always keep observed strata separate.
         """
         data_kwargs = self._normalize_read_data_args(args, kwargs)
-        if data_kwargs["adjustment"] not in ("empirical", "gcomp"):
-            raise ValueError("adjustment must be empirical or gcomp")
-        gcomp = data_kwargs["adjustment"] == "gcomp"
-        if not gcomp and (data_kwargs["estimator"] is not None or
-                          data_kwargs["factorization"] != "joint"):
+        if data_kwargs["adjustment"] not in ("auto", "empirical", "gcomp"):
+            raise ValueError("adjustment must be auto, empirical or gcomp")
+        if data_kwargs["adjustment"] != "gcomp" and (
+                data_kwargs["estimator"] is not None or data_kwargs["factorization"] != "joint"):
             raise ValueError("estimator and factorization require adjustment='gcomp'")
         raw = data_kwargs["raw"]
         if raw is None:
             raise Exception("Data was not introduced!")
         datam = deepcopy(raw) if isinstance(raw, pd.DataFrame) else pd.read_csv(raw)
-        if gcomp:
+        from .workflows.adjustment import select_adjustment
+        selected, reason = select_adjustment(self, datam, data_kwargs)
+        data_kwargs["adjustment"] = selected
+        if selected == "gcomp":
             from .workflows.gcomp import validate_data
             validate_data(self, datam, data_kwargs)
             data_kwargs["raw"] = datam
@@ -601,6 +604,8 @@ class causalProblem:
             datam, _ = self._prepare_continuous_loaded_data(raw=datam, summary=None)
             data_kwargs["raw"] = datam
         self._record_read_data_operation(tuple(), data_kwargs)
+        if not self._is_replaying and reason:
+            self._operation_log[-1]["adjustment_reason"] = reason
         covariates = data_kwargs["covariates"]
         cond = list(data_kwargs["cond"])
         categorical = bool(data_kwargs["categorical"])
@@ -671,6 +676,20 @@ class causalProblem:
         return self._default_bounder.write_program(*args, **kwargs)
 
     def solve(self, *args, **kwargs):
+        source = next((step for step in self._operation_log
+                       if step["method"] == "read_data" and step["kwargs"].get("covariates")), None)
+        if source is None:
+            return self._dispatch_solve(*args, **kwargs)
+        selected = source["kwargs"]["adjustment"]
+        reason = source.get("adjustment_reason", "Explicit user selection.")
+        if kwargs.get("verbose_result", True):
+            print(f"Covariate adjustment ({selected}). {reason}", flush=True)
+        result = self._dispatch_solve(*args, **kwargs)
+        result["adjustment"] = selected
+        result["adjustment_reason"] = reason
+        return result
+
+    def _dispatch_solve(self, *args, **kwargs):
         if any(step["kwargs"].get("adjustment") == "gcomp"
                for step in self._operation_log if step["method"] == "read_data"):
             from .workflows.gcomp import solve_gcomp

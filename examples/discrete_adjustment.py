@@ -71,7 +71,8 @@ def benchmark(model, strata, seed=42, solver="auto", draws=0):
     problem.read_data(data, covariates=["X"])
     problem.set_ate("D", "Y")
     result = problem.solve(verbose_result=False, theta=1e-7, strata_solver=solver,
-                           ci=bool(draws), nsamples=draws, seed=seed)
+                           ci=bool(draws), ci_method="recentered_subsampling",
+                           nsamples=draws, seed=seed)
     elapsed = perf_counter() - start
     actual = np.array([[result[f"point {side} {kind}"] for side in ("lb", "ub")]
                        for kind in ("primal", "dual")])

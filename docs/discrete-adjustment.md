@@ -19,6 +19,44 @@ informative missingness. Use
 `return_dgps=True` in a point solve to inspect stratum weights and models
 in `result["dgps"]["lower"]["strata"]` and the corresponding upper list.
 
+## Automatic selection
+
+With external covariates, `adjustment="auto"` is the default. Selection
+runs once at data entry and stays fixed during resampling. To reproduce
+the previous behavior, use `adjustment="empirical"`. Specify
+`adjustment="gcomp"` to require [regression adjustment](gcomp.md).
+
+For one complete observational table, let G count distinct baseline
+combinations and C count all possible joint cells of the observed DAG
+variables. AutoBounds uses observed group frequencies when G is below 10
+or n is at least 2 × G × C. Otherwise it considers an additive joint
+multinomial logit. It keeps observed frequencies for missing values, missing
+response classes, constant predictors, unused categories, a design with
+at least G columns including the intercept, or at least n regression
+coefficients. Automatic regression requires the inference extra. Numeric
+codes enter linearly. Cast categorical codes to categorical dtype first.
+
+These cutoffs are heuristics. They do not establish overlap, detect all
+rank deficiencies or ensure a correctly specified regression. Automatic
+regression emits a warning. A failed fit raises an error without changing
+estimators. The intervals do not account for estimator selection. Prespecify
+the method and target for confirmatory analyses. Use empirical adjustment
+explicitly for projection, cross-fitting or exporting stratum models.
+
+```python
+from autobounds import DAG, causalProblem
+
+problem = causalProblem(DAG("D -> Y"))
+problem.read_data(data, covariates=["age_group", "region"], adjustment="empirical")
+problem.set_ate("D", "Y")
+result = problem.solve(ci=True, seed=42)
+print(result["adjustment"], result["adjustment_reason"], result["ci method"])
+```
+
+The rest of this guide describes the empirical estimator. Both estimators
+average conditional bounds. The default target is fixed for empirical
+adjustment and population for regression.
+
 ## Check for sparse groups
 
 **Reliable subsampling inference with sparse strata is not solved in general.**
@@ -76,12 +114,12 @@ print(population["inference"]["support"])
 ```
 
 - **Fixed** is the default. It targets the observed mix of baseline groups.
-  Draws preserve every group and use the original weights, including after
+  Under subsampling, draws preserve every group and use the original weights, including after
   rounding. A group with only one observation has no within-group resampling
   variation. The global finite-population correction is approximate if
   sampling fractions differ across groups.
 - **Population** targets the distribution generating independent sample rows.
-  It samples whole rows without replacement and recomputes the shares in
+  Subsampling draws whole rows without replacement and recomputes shares in
   every draw. A group absent from a draw has zero weight in that draw.
   This covers variation in the mix of groups. It cannot learn the outcome
   distribution of groups never observed in the original sample.
@@ -91,6 +129,59 @@ expected draw counts. Check the support diagnostics before interpreting a
 subsampling interval. Coverage may be poor with sparse cells, many strata
 or ties. When every fixed group is sampled in full, AutoBounds rejects
 subsampling because the draws cannot vary.
+
+## Delta inference
+
+For `ci=True` and `ci_method="auto"`, AutoBounds tries to derive one
+affine formula for all groups, even on small datasets. The default search
+budget is 300 seconds. Automatic delta inference requires compatible
+tables and at least five observations in **every joint DAG cell within
+every observed group**. Five is a screening heuristic. If the formula or
+support check fails, automatic inference uses corrected subsampling and
+reports the reason in `result["inference"]["symbolic_fallback"]`.
+Consider simultaneous projection with sparse groups.
+
+With smooth endpoints AutoBounds uses ordinary delta standard errors.
+Near ties it uses Fang–Santos directional delta. For each group, AutoBounds
+propagates the empirical multinomial covariance through the conditional
+arm normalization and all competing affine expressions. It retains
+expressions within `kappa` estimated contrast standard errors of the optimum,
+defaulting to sqrt(log(n)). Each Gaussian draw uses the same cell shocks
+for both endpoints within a group, takes the appropriate extreme separately
+in every group and weights those results by group shares. Population
+inference adds the multinomial variation of those shares. Under independent
+sampling this term is uncorrelated with the within-group scores.
+
+Use `ci_method="delta"` to require smooth endpoints or
+`ci_method="directional_delta"` to force the directional calculation.
+Both require positive cell counts. Explicit requests with counts below
+five issue a warning. Set `nsamples` for the Gaussian draw count (default
+10,000). Use `ci_method="recentered_subsampling"` or a subsampling control
+such as `subsample_size` to select subsampling. The delta approximation
+assumes independent observations, a fixed finite set of groups and stable
+positive cell probabilities. It offers no uniform coverage guarantee.
+
+### Coverage check
+
+In the [binary designs](gcomp-coverage.md), we checked whether the nominal
+95% empirical delta interval contains both population endpoints. The
+denominator includes only draws passing the five-per-cell screen. These
+figures do not evaluate subsampling on the other draws or the coverage
+of the combined selection procedure.
+
+| Design | n | Eligible / simulated | Covered / eligible | Coverage |
+|---|---:|---:|---:|---:|
+| Regular ATE | 100 | 587 / 1,000 | 566 / 587 | 96.4% |
+| Regular ATE | 500 | 1,000 / 1,000 | 955 / 1,000 | 95.5% |
+| Benefit, exact ties | 100 | 920 / 1,000 | 873 / 920 | 94.9% |
+| Benefit, exact ties | 500 | 5,000 / 5,000 | 4,699 / 5,000 | 94.0% |
+
+We extended the last setting from 1,000 to 5,000 draws after seeing
+92.7% coverage in the first 1,000. Some undercoverage persisted. To
+reproduce the [results](../reports/empirical-delta-coverage.csv), run
+`python -m examples.empirical_delta_coverage` with the symbolic extra.
+The simulation uses population shares, seed 421 and 2,000 Gaussian draws
+for directional inference.
 
 ## Simultaneous projection for sparse groups
 
@@ -199,7 +290,7 @@ later call therefore trigger a fresh calculation.
    Gap-based stopping requires finite primal solutions at both endpoints.
    A time limit can still interrupt a solve before a solution is found.
 2. With the symbolic extra, AutoBounds attempts exact affine projection
-   for at least 64 expected group evaluations, counting the full sample
+   for point solves and subsampling with at least 64 expected group evaluations, counting the full sample
    and requested subsamples. This threshold is a runtime heuristic.
    Groups that have the same observed arms share one formula across draws.
    A single worker derives the selected formulas under one time budget.
@@ -224,7 +315,7 @@ frequent sets of observed levels, or all sets if there are fewer. For a binary
 root, subsampling also prepares both single-arm formulas. Other patterns and
 groups that fail compatibility checks go to SCIP, preserving infeasibility detection
 and the existing subsample repair policy. The symbolic shortcut changes
-how endpoints are computed. Stratified intervals still use subsampling.
+how endpoints are computed. The timing benchmarks below explicitly request subsampling.
 
 ```python
 result = problem.solve(ci=True, seed=42)

@@ -345,6 +345,27 @@ subsampling-specific options such as `subsample_size`, `failure_policy` or
 `rep_seeds` also selects subsampling. See the [directional inference
 guide](docs/directional.md) for sampling assumptions, ties and coverage limits.
 
+### Automatic covariate adjustment
+
+With baseline covariates, `read_data` now defaults to `adjustment="auto"`.
+It uses observed frequencies for a few groups or many well-populated
+groups. For many thin groups, including typical continuous covariates,
+it can select a joint multinomial logit. AutoBounds warns when it selects
+regression because this assumes a correctly specified model. Check the
+[selection rule and limitations](docs/discrete-adjustment.md#automatic-selection).
+
+```python
+problem = causalProblem(DAG("D -> Y"))
+problem.read_data(data, covariates=["age", "region"])
+problem.set_ate("D", "Y")
+result = problem.solve(ci=True, covariate_target="population", seed=42)
+print(result["adjustment"], result["adjustment_reason"], result["ci method"])
+```
+
+Set the target explicitly to keep it the same across estimators. Observed
+frequencies default to fixed shares and regression defaults to population
+shares. Use the following overrides to prespecify the estimator.
+
 ### Discrete covariate adjustment
 
 Use baseline variables as external strata when the same causal graph applies
@@ -359,7 +380,7 @@ of covariates and treatment. See [how to check sparsity](docs/discrete-adjustmen
 
 ```python
 problem = causalProblem(DAG("D -> Y"))
-problem.read_data(raw=data, covariates=["age_group", "region"])
+problem.read_data(raw=data, covariates=["age_group", "region"], adjustment="empirical")
 problem.set_ate("D", "Y")
 result = problem.solve()
 ```
@@ -371,7 +392,10 @@ the counts of symbolic and numerical full-sample groups.
 
 For intervals, `covariate_target="fixed"` conditions on those shares by
 default. Use `problem.solve(ci=True, covariate_target="population")` for
-whole-row subsampling with uncertain group shares. For sparse groups, consider
+uncertainty in the group shares. With adequate cell counts and shared
+affine bounds, automatic inference uses ordinary delta for smooth endpoints
+and Fang–Santos directional delta near ties. Other cases use corrected
+subsampling. For sparse groups, consider
 `problem.solve(ci=True, ci_method="projection")` for simultaneous
 Clopper–Pearson projection. Population projection also requires a prespecified
 support table. For eligible affine bounds, `problem.solve(crossfit=True)`
