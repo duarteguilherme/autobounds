@@ -152,3 +152,17 @@ def test_conflict_tie_retains_earlier_declaration():
     assert report["conflicts"] == [[1, 2]]
     assert report["dropped"] == [2]
     assert result["point lb dual"] == pytest.approx(-.1)
+
+
+def test_conservative_strata_policy_does_not_relax_infeasible_draw():
+    model = iv()
+    raw = pd.concat([compatible.assign(X=i) for i in range(2)], ignore_index=True)
+    model.read_data(raw=raw, covariates=["X"])
+    model.set_ate("D", "Y")
+    with pytest.warns(UserWarning, match="counted against both"):
+        result = model.solve(ci=True, nsamples=1, rep_seeds=[1], subsample_size=160,
+                             failure_policy="conservative", verbose_result=False)
+    assert result["fallback_draws"] == 0
+    assert result["unresolved_draws"] == 1
+    assert result["iis_diagnostics"] == []
+    assert (result["2.5% lb bounds"], result["97.5% ub bounds"]) == (-1., 1.)

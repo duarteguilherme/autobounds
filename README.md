@@ -345,6 +345,62 @@ subsampling-specific options such as `subsample_size`, `failure_policy` or
 `rep_seeds` also selects subsampling. See the [directional inference
 guide](docs/directional.md) for sampling assumptions, ties and coverage limits.
 
+### Discrete covariate adjustment
+
+Use baseline variables as external strata when the same causal graph applies
+within each group and assumptions do not link groups.
+
+**Check for sparse groups before interpreting confidence intervals.**
+Discrete adjustment works in many settings, including the point-identified,
+instrumental-variable and missing-treatment-arm examples in our benchmarks.
+Reliable subsampling inference with sparse groups remains an open problem.
+Even a large sample can contain very few observations for some combinations
+of covariates and treatment. See [how to check sparsity](docs/discrete-adjustment.md#check-for-sparse-groups).
+
+```python
+problem = causalProblem(DAG("D -> Y"))
+problem.read_data(raw=data, covariates=["age_group", "region"])
+problem.set_ate("D", "Y")
+result = problem.solve()
+```
+
+AutoBounds weights each group's bounds by its full-sample share. The default
+`strata_solver="auto"` reuses SCIP workers and, with the symbolic extra,
+tries shared formulas for large batches. Check `result["strata"]` for
+the counts of symbolic and numerical full-sample groups.
+
+For intervals, `covariate_target="fixed"` conditions on those shares by
+default. Use `problem.solve(ci=True, covariate_target="population")` for
+whole-row subsampling with uncertain group shares. For sparse groups, consider
+`problem.solve(ci=True, ci_method="projection")` for simultaneous
+Clopper–Pearson projection. Population projection also requires a prespecified
+support table. For eligible affine bounds, `problem.solve(crossfit=True)`
+adds held-out endpoint estimates. See the [adjustment guide and
+benchmarks](docs/discrete-adjustment.md) for the estimands and limitations.
+
+### Regression adjustment
+
+For continuous or sparse baseline covariates, opt into model-based
+standardization with the same problem interface.
+
+```python
+problem = causalProblem(DAG("D -> Y"))
+problem.read_data(data, covariates=["age", "income"], adjustment="gcomp")
+problem.set_ate("D", "Y")
+result = problem.solve(ci=True, seed=42)
+print(result["ci method"], result["inference"])
+```
+
+The built-in joint multinomial logit uses ordinary delta inference for
+smooth affine envelopes and directional inference near ties. Numerical
+bounds and custom classifiers use subsampling with refitting. Regression
+can extrapolate into unsupported cells. Read the [g-computation guide](docs/gcomp.md)
+for the assumptions, scikit-learn interface and failure diagnostics.
+The [coverage study](docs/gcomp-coverage.md) reports frequent fit failures
+in small samples with sparse groups or weak overlap. Optional
+[experimental pooling](docs/gcomp.md#experimental-pooling) compares
+point estimates when a shared affine formula is available.
+
 ### Projection
 For raw discrete samples from a common population, use
 `result = problem.solve(ci=True, ci_method="projection", alpha=0.05)`
@@ -479,6 +535,7 @@ plotting libraries or regression/inference libraries.
 | --- | --- | --- |
 | `plot` | DAG and bound plots | matplotlib, plotnine |
 | `inference` | Projection, regression-based covariate models, Gaussian/KL data constraints | scipy, statsmodels, clarabel |
+| `sklearn` | Cloning scikit-learn estimators and pipelines | scikit-learn |
 | `symbolic` | Exact cdd hull bounds | pycddlib, with native cddlib/GMP prerequisites |
 
 For a checkout, install the extras you need:

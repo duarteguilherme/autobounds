@@ -102,6 +102,8 @@ class ScipBackend:
         self._inspection_models.clear()
         if not self.supports(model):
             raise ValueError("SCIP requires a numeric model; bind symbolic parameters first")
+        from .scip_workers import active_workers
+        workers = active_workers.get()
         ctx = get_context('spawn')
         previous_paths = self.scip_lower_filename, self.scip_upper_filename
         processes = []
@@ -120,13 +122,17 @@ class ScipBackend:
                         pass
                 for sense, path, dgp_path in zip(
                         ('minimize', 'maximize'), paths, dgp_paths):
-                    process = ctx.Process(target=run_scip_worker,
-                                          args=(model, sense, path, dgp_path, likelihood))
-                    processes.append(process)
-                    process.start()
+                    args = (model, sense, path, dgp_path, likelihood)
+                    if workers is None:
+                        process = ctx.Process(target=run_scip_worker, args=args)
+                        processes.append(process)
+                        process.start()
+                    else:
+                        processes.append(workers.submit(args))
                 bounds = parse_bounds_scip(
                     *processes, filelower=paths[0], fileupper=paths[1],
-                    epsilon=epsilon, theta=theta, maxtime=maxtime, verbose=verbose)
+                    epsilon=epsilon, theta=theta, maxtime=maxtime, verbose=verbose,
+                    summary_grace=0.05 if workers is not None else 0)
                 if track_progress or debug:
                     self.progress = []
                     for path, endpoint in zip(paths, bounds[:2]):

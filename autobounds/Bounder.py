@@ -205,7 +205,10 @@ class Bounder:
         """ 
         Wrapper for Parser.p
         """
-        return self.Parser.p(event, cond, sign)
+        query = self.Parser.p(event, cond, sign)
+        # A single event can expand into products of response probabilities.
+        query._product = False
+        return query
 
     def E(self, event, cond = None):
         """ Wrapper to calculate expected values 
@@ -566,7 +569,8 @@ class Bounder:
         is multiplied by objvar, according to the algebraic formula.
         P(Y|X) = P(Y,X)/P(X) = objvar, then P(Y,X) - P(X) * objvar = 0
         """
-        self.estimand =  estimand
+        self.estimand = estimand
+        self._has_denominator = div is not None or getattr(estimand, "_cond", None) is not None
         self.add_prob_constraints()
         if div is None:
             div = Query(1)

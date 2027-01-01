@@ -48,12 +48,20 @@ def subsampling_info(method, correct, policy, nsamples):
 
 def print_subsampling_info(info):
     correction = "enabled" if info["finite_population_correction"] else "disabled"
-    policy = ("Infeasible draws may trigger IIS-based assumption relaxation."
-              if info["failure_policy"] == "iis" else "Failed draws are discarded.")
+    policy = {
+        "iis": "Infeasible draws may trigger IIS-based assumption relaxation.",
+        "conservative": "Failed draws count against both tails without relaxing assumptions.",
+        "discard": "Failed draws are discarded.",
+    }[info["failure_policy"]]
     print(f"Recentered subsampling (default method) with {info['draws']:,} draws")
     print(f"Finite-population correction is {correction}. {policy}")
     print("Assumptions")
     for assumption in info["assumptions"]:
         print(f"  - {assumption}")
     print(info["coverage_note"])
-    print("See docs/projection.md for Clopper–Pearson and asymptotic multinomial KL projection.")
+    if info.get("adjustment") == "gcomp":
+        print("See docs/gcomp.md for regression assumptions.")
+    elif "covariate_target" in info:
+        print("See docs/discrete-adjustment.md for stratified Clopper–Pearson projection.")
+    else:
+        print("See docs/projection.md for Clopper–Pearson and asymptotic multinomial KL projection.")

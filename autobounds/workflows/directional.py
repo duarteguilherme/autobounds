@@ -71,15 +71,18 @@ def _tables(problem, operations):
     return tables
 
 
-def _derive(spec):
+def _symbolic_model(spec, *, table_indices=None):
     """Keep probabilities symbolic until after the joint affine check."""
     from ..Bounder import Bounder
     from ..Q import Query
-    from ..backends.cdd_polyhedral import CddPolyhedralBackend
 
     dag, sizes, formulation, maximum, operations, limits, kappa, vertex_delta = spec
     problem = Bounder(dag, sizes, response_formulation=formulation, max_parameters=maximum)
     tables = _tables(problem, operations)
+    if table_indices is not None:
+        # Retain the observed root margin. An absent arm contributes no
+        # conditional constraints, so its response distribution stays free.
+        tables = [tables[i] for i in table_indices]
     for step in operations:
         if step["method"] not in ("read_data", "load_data"):
             getattr(problem, step["method"])(*step["args"], **step["kwargs"])
@@ -106,16 +109,29 @@ def _derive(spec):
     model = replace(model, variables=variables)
     if [p.name for p in model.parameters] != names:
         raise UnsupportedModelError("Symbolic cell order could not be verified")
+    return model, problem, tables, probabilities
+
+
+def _project_affine(model):
+    from ..backends.cdd_polyhedral import CddPolyhedralBackend
+
+    bounds = CddPolyhedralBackend().solve(model)
+    if not (bounds.complete and bounds.sharp and bounds.lower_certificates
+            and bounds.upper_certificates):
+        raise UnsupportedModelError("No complete finite affine envelopes")
+    return bounds
+
+
+def _derive(spec):
+    model, problem, tables, probabilities = _symbolic_model(spec)
+    kappa, vertex_delta = spec[-2:]
     if not model.is_linear:
         from .symbolic_delta import nonlinear_envelope
         return nonlinear_envelope(model, problem, [c for _, c in tables], kappa,
                                   vertex_delta=vertex_delta)
     if vertex_delta:
         raise UnsupportedModelError("vertex_delta requires a multilinear target")
-    bounds = CddPolyhedralBackend().solve(model)
-    if not (bounds.complete and bounds.sharp and bounds.lower_certificates
-            and bounds.upper_certificates):
-        raise UnsupportedModelError("No complete finite affine envelopes")
+    bounds = _project_affine(model)
     values = {p: probabilities[str(p)] for p in bounds.symbols}
     violations = _violations(bounds, values)
     return dict(counts=[counts for _, counts in tables], violations=violations,
@@ -133,9 +149,9 @@ def _violations(bounds, values):
     }
 
 
-def _worker(path, spec):
+def _worker(path, spec, derive):
     try:
-        result = _derive(spec)
+        result = derive(spec)
     except (UnsupportedModelError, ImportError) as error:
         result = {"fallback": str(error)}
     except (ValueError, RuntimeError) as error:
@@ -143,13 +159,13 @@ def _worker(path, spec):
     Path(path).write_text(json.dumps(result, allow_nan=False))
 
 
-def _timed(spec, timeout, verbose=False):
+def _timed(spec, timeout, verbose=False, *, derive=_derive):
     """Terminate native hull enumeration, even if it never returns to Python."""
     if timeout == 0:
         return {"fallback": "Symbolic search disabled"}
     with TemporaryDirectory() as directory:
         path = Path(directory) / "envelopes.json"
-        worker = get_context("spawn").Process(target=_worker, args=(path, spec))
+        worker = get_context("spawn").Process(target=_worker, args=(path, spec, derive))
         started = monotonic()
         deadline = started + timeout
         worker.start()
@@ -254,6 +270,8 @@ def _intervals(envelope, draws, seed, kappa):
 
 def try_directional(context, options):
     """Return inference or a reason for the general subsampling path."""
+    if context._has_covariates:
+        return None, "Stratified inference uses subsampling"
     timeout = float(options.get("symbolic_timeout", 300))
     if not isfinite(timeout) or timeout < 0:
         raise ValueError("symbolic_timeout must be finite and nonnegative")

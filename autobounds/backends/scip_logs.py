@@ -148,7 +148,9 @@ def check_process_end_scip(p, filename, verbose = True):
     raise RuntimeError(f"SCIP worker exited without a recognized final status in {filename}.")
 
 
-def parse_bounds_scip(p_lower, p_upper, filelower = None, fileupper = None, output = None, epsilon = -10, theta = 0.01, maxtime = None, verbose = True):
+def parse_bounds_scip(p_lower, p_upper, filelower=None, fileupper=None, output=None,
+                      epsilon=-10, theta=0.01, maxtime=None, verbose=True, *,
+                      summary_grace=0):
     """Monitor bounds, waking on worker exit or a short progress interval.
 
     Process sentinels avoid delaying completed solves. The progress interval
@@ -205,7 +207,22 @@ def parse_bounds_scip(p_lower, p_upper, filelower = None, fileupper = None, outp
                 current_theta, gamma, current_epsilon = np.nan, np.nan, np.nan
             if verbose:
                 print(f"CURRENT THRESHOLDS: # -- Theta: {current_theta} / Epsilon: {current_epsilon} ##")
-            if current_theta <  theta or current_epsilon < epsilon:
+            # Coincident dual bounds alone do not establish feasibility.
+            have_solutions = np.isfinite(i["primal"]) and np.isfinite(j["primal"])
+            if have_solutions and (current_theta < theta or current_epsilon < epsilon):
+                # A fast second endpoint may still be flushing its high-precision
+                # summary. Give it one short chance before using rounded progress
+                # rows and destroying a reusable worker.
+                if summary_grace and (end_lower == -1 or end_upper == -1):
+                    deadline = time.monotonic() + summary_grace
+                    summary_grace = 0
+                    if maxtime is not None:
+                        deadline = min(deadline, init_time + maxtime)
+                    for process in (p_lower, p_upper):
+                        remaining = deadline - time.monotonic()
+                        if remaining > 0 and process.is_alive():
+                            wait_for_processes([process.sentinel], timeout=remaining)
+                    continue
                 p_lower.terminate()
                 p_upper.terminate()
                 break

@@ -1,5 +1,6 @@
 """InferenceWorkflow: algorithms operating on an explicit owning problem."""
 from copy import deepcopy
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import warnings
 import numpy as np
@@ -253,7 +254,7 @@ class InferenceWorkflow:
         if m >= n:
             return df.sample(n=n, replace=False, random_state=random_state)
 
-        grouped = list(df.groupby(covariates, sort=False, dropna=False))
+        grouped = list(df.groupby(covariates, sort=False, dropna=False, observed=True))
         counts = np.array([g.shape[0] for _, g in grouped], dtype=int)
         alloc = context._allocate_strata_counts(counts, m)
 
@@ -287,8 +288,12 @@ class InferenceWorkflow:
             subsample_size=subsample_size, rep_seed=int(rep_seed),
             return_subsample_df=return_subsample_df,
         )
-        res, rep_n_total, rep_m_total, rep_subsample_df = context._solve_from_operation_log(
-            replay_context=replay_context, **options)
+        gcomp = replay_context.get("gcomp")
+        if gcomp is not None:
+            res, rep_n_total, rep_m_total, rep_subsample_df = gcomp.replicate(context, options)
+        else:
+            res, rep_n_total, rep_m_total, rep_subsample_df = context._solve_from_operation_log(
+                replay_context=replay_context, **options)
         if "iis_reports" in replay_context and not usable(res):
             reports = []
             declarations = [step for step in context._operation_log
@@ -304,6 +309,7 @@ class InferenceWorkflow:
                 # Restart from the same RNG seed, without cached exclusions.
                 clean = context._replay_workflow._prepare_replay_context(exclude=DECLARATIONS)
                 clean["retry"] = retry
+                clean["covariate_target"] = replay_context.get("covariate_target", "fixed")
                 res, _, _, _ = context._solve_from_operation_log(replay_context=clean, **options)
             replay_context["iis_reports"].append({
                 "seed": int(rep_seed), "resolved": usable(res), "solves": reports,
@@ -330,8 +336,16 @@ class InferenceWorkflow:
         limits,
         return_dgps=False,
         retry=None,
+        population_df=None,
+        formula=None,
     ):
-        context = self.problem
+        """Average separable bounds with fixed full-data stratum shares."""
+        if getattr(base_bounder, "_has_denominator", False):
+            from ..exceptions import UnsupportedModelError
+            raise UnsupportedModelError(
+                "Stratified adjustment cannot average conditional or ratio bounds "
+                "to obtain a marginal ratio."
+            )
         if raw_df is None or raw_df.shape[0] == 0:
             raise ValueError("Covariate read_data requires non-empty raw data.")
         if covariates is None or len(covariates) == 0:
@@ -348,9 +362,30 @@ class InferenceWorkflow:
                 "upper": {"status": "aggregated", "strata": []},
             }
 
-        total_n = float(raw_df.shape[0])
-        for _, gdf in raw_df.groupby(covariates, sort=False, dropna=False):
-            w = float(gdf.shape[0]) / total_n
+        # Minimum allocations and rounding change sample shares, especially
+        # for rare strata. The target distribution must stay fixed in a draw.
+        grouping = dict(sort=False, dropna=False, observed=True)
+        if population_df is None:
+            population_df = raw_df
+        groups = raw_df.groupby(covariates, **grouping)
+        counts = groups.size()
+        if population_df is not raw_df:
+            population = population_df.groupby(covariates, **grouping).size()
+            counts = population.reindex(counts.index)
+            if counts.isna().any() or len(counts) != len(population):
+                raise ValueError("Stratified sample must preserve the full support")
+        weights = counts.to_numpy(dtype=float) / len(population_df)
+        failed = []
+        valid = np.zeros(len(weights), dtype=bool)
+        if formula is not None and retry is None and not return_dgps:
+            endpoints, valid = formula.evaluate(raw_df, groups)
+            lower, upper = weights[valid] @ endpoints[valid]
+            point_lb_primal = point_lb_dual = float(lower)
+            point_ub_primal = point_ub_dual = float(upper)
+        for index, (_, gdf) in enumerate(groups if not valid.all() else ()):
+            if valid[index]:
+                continue
+            w = weights[index]
             strata_bounder = base_bounder._copy_for_replay()
             strata_bounder.load_data(raw=gdf.drop(columns=covariates).reset_index(drop=True), cond=cond)
             if retry is not None:
@@ -366,6 +401,8 @@ class InferenceWorkflow:
                     limits=limits,
                     return_dgps=return_dgps,
                 )
+            if not usable(out):
+                failed.append({col: gdf[col].iloc[0] for col in covariates})
             point_lb_dual += float(out["point lb dual"]) * w
             point_ub_dual += float(out["point ub dual"]) * w
             point_lb_primal += float(out["point lb primal"]) * w
@@ -396,6 +433,13 @@ class InferenceWorkflow:
             "point lb primal": point_lb_primal,
             "point ub primal": point_ub_primal,
         }
+        if failed:
+            # A crossed pair in one group could otherwise be masked by width
+            # in another. Never drop that group or renormalize the rest.
+            for name in result:
+                result[name] = float("nan")
+            result["failed_strata"] = failed
+        result["strata"] = {"symbolic": int(valid.sum()), "numeric": int((~valid).sum())}
         if return_dgps:
             result["dgps"] = dgps
         return result
@@ -406,8 +450,8 @@ class InferenceWorkflow:
             raise ValueError("Use keyword arguments when ci=True in causalProblem.solve().")
 
         policy = kwargs.pop("failure_policy", "iis")
-        if policy not in ("iis", "discard"):
-            raise ValueError("failure_policy must be 'iis' or 'discard'")
+        if policy not in ("iis", "discard", "conservative"):
+            raise ValueError("failure_policy must be 'iis', 'conservative' or 'discard'")
         nsamples = int(kwargs.pop("nsamples", 1000))
         progress = bool(kwargs.pop("progress", False))
         return_rep_seeds = bool(kwargs.pop("return_rep_seeds", False))
@@ -432,7 +476,18 @@ class InferenceWorkflow:
                 "Unsupported ci_method. Choose 'auto', 'directional_delta', 'vertex_delta', "
                 "'recentered_subsampling', 'kl_subsampling' or 'projection'."
             )
-        replay_context = context._prepare_replay_context()
+        gcomp = kwargs.pop("_gcomp", None)
+        if gcomp is None:
+            replay_context = context._prepare_replay_context()
+        else:
+            replay_context = {"gcomp": gcomp, "replay_steps": []}
+            n = len(gcomp.raw)
+            b = context._resolve_subsample_size(n, subsample_rate, subsample_size)
+            recentered_scale(n, b, finite_population_correction=correct)
+        replay_context["formula"] = kwargs.get("_strata_formula")
+        target = kwargs.get("covariate_target", "fixed")
+        replay_context["covariate_target"] = target
+        support = None
         # Reject degenerate draws before starting potentially expensive solves.
         for step in replay_context["replay_steps"]:
             if step["method"] not in {"read_data", "load_data"}:
@@ -443,25 +498,37 @@ class InferenceWorkflow:
             n = len(raw)
             b = context._resolve_subsample_size(n, subsample_rate, subsample_size)
             covariates = step["kwargs"].get("covariates")
-            if (correct and step["method"] == "read_data" and covariates is not None
-                    and len(covariates) and len(raw.drop_duplicates(subset=covariates)) == n):
-                raise ValueError(
-                    "Every covariate stratum contains only one row. Preserving "
-                    "all strata leaves no subsampling variation."
-                )
+            if step["method"] == "read_data" and covariates:
+                counts = raw.groupby(covariates, observed=True, sort=False,
+                                     dropna=False).size().to_numpy()
+                support = dict(groups=len(counts), minimum=int(counts.min()),
+                               singletons=int((counts == 1).sum()))
+                if target == "fixed":
+                    allocation = context._allocate_strata_counts(counts, b)
+                    support["groups_without_variation"] = int((allocation == counts).sum())
+                    support["one_row_draws"] = int((allocation == 1).sum())
+                    if np.all(allocation == counts):
+                        raise ValueError(
+                            "Preserving all strata leaves no subsampling variation. "
+                            "Use ci_method='projection' for sparse groups.")
+                else:
+                    support["expected_below_two"] = int((counts * b / n < 2).sum())
             recentered_scale(n, b, finite_population_correction=correct)
 
-        point_result, _, _, _ = context._solve_from_operation_log(
-            replay_context=replay_context,
-            maxtime=maxtime,
-            theta=theta,
-            verbose_optimizer=verbose_optimizer,
-            limits=limits,
-            subsample=False,
-            subsample_rate=subsample_rate,
-            subsample_size=subsample_size,
-            rep_seed=0,
-        )
+        if gcomp is not None:
+            point_result = gcomp.point
+        else:
+            point_result, _, _, _ = context._solve_from_operation_log(
+                replay_context=replay_context,
+                maxtime=maxtime,
+                theta=theta,
+                verbose_optimizer=verbose_optimizer,
+                limits=limits,
+                subsample=False,
+                subsample_rate=subsample_rate,
+                subsample_size=subsample_size,
+                rep_seed=0,
+            )
         if verbose_result:
             print("Point estimates\n")
             print(f"Dual: [{point_result['point lb dual']}, {point_result['point ub dual']}]")
@@ -471,13 +538,40 @@ class InferenceWorkflow:
             raise ValueError("No recorded operations available for subsampling CI.")
 
         if not usable(point_result):
-            raise RuntimeError("Full sample has no usable bounds. No assumptions were relaxed.")
+            failed = point_result.get("failed_strata", [])
+            detail = (f" Failed strata ({len(failed)}): {failed[:5]}. "
+                      "Consider ci_method='projection'." if failed else "")
+            raise RuntimeError("Full sample has no usable bounds. No assumptions were relaxed." + detail)
         reports = []
         if policy == "iis":
             replay_context["iis_reports"] = reports
         if nsamples < 1:
             raise ValueError("nsamples must be positive")
         info = subsampling_info(ci_method, correct, policy, nsamples)
+        if gcomp is not None:
+            info.update(adjustment="gcomp", covariate_target=gcomp.target,
+                        refit=True, alternatives=[], documentation="docs/gcomp.md")
+            info["assumptions"].append("The fitted estimator must admit root-n inference.")
+            info["coverage_note"] += " Each draw refits the probability model."
+        elif context._has_covariates:
+            info["covariate_weights"] = ("fixed_full_sample" if target == "fixed"
+                                         else "resampled_rows")
+            info["covariate_target"] = target
+            info["support"] = support
+            if support and (support["singletons"] or support.get("one_row_draws")
+                            or support.get("expected_below_two")):
+                warnings.warn(
+                    "Sparse covariate groups can distort subsampling intervals. "
+                    "See result['inference']['support'] and consider ci_method='projection'.",
+                    UserWarning, stacklevel=4)
+            info["alternatives"] = [info["alternatives"][0]]
+            info["documentation"] = "docs/discrete-adjustment.md"
+            info["assumptions"].append(
+                "Covariate shares are held fixed at full-sample values." if target == "fixed"
+                else "Whole rows are subsampled, including covariates and their shares.")
+            info["coverage_note"] += (
+                " Optimizing noisy conditional probabilities can narrow plug-in bounds. "
+                "Use simultaneous projection for sparse or near-tied groups.")
         if "_symbolic_fallback" in kwargs:
             info["symbolic_fallback"] = kwargs["_symbolic_fallback"]
         if verbose_result:
@@ -535,7 +629,7 @@ class InferenceWorkflow:
             with ThreadPoolExecutor(max_workers=ci_workers) as ex:
                 futures = [
                     ex.submit(
-                        context._run_subsampling_replication,
+                        copy_context().run, context._run_subsampling_replication,
                         replay_context,
                         rep_seed=rep_seed,
                         maxtime=maxtime,
@@ -589,7 +683,7 @@ class InferenceWorkflow:
         sqrt_n = np.sqrt(n_eff_total)
 
         def inward_tail(errors, percent):
-            if policy == "iis" and unresolved:
+            if policy != "discard" and unresolved:
                 # Missing draws occupy the largest ranks, including at ties.
                 rank = nsamples - nsamples * percent // 1000
                 if rank > len(errors):
@@ -622,7 +716,7 @@ class InferenceWorkflow:
                 f"{ci_out['fallback_draws']:,} of {nsamples:,} subsamples used relaxed assumptions."
             )
         if unresolved:
-            action = ("counted against both confidence tails" if policy == "iis"
+            action = ("counted against both confidence tails" if policy != "discard"
                       else "discarded from the interval calculation")
             messages.append(f"{unresolved:,} of {nsamples:,} subsamples failed and were {action}.")
         if messages:

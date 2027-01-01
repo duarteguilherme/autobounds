@@ -82,6 +82,9 @@ class ReplayWorkflow:
         return {
             "raw": local_kwargs.get("raw", None),
             "covariates": local_kwargs.get("covariates", None),
+            "adjustment": local_kwargs.get("adjustment", "empirical"),
+            "estimator": local_kwargs.get("estimator"),
+            "factorization": local_kwargs.get("factorization", "joint"),
             "inference": local_kwargs.get("inference", False),
             "cond": local_kwargs.get("cond", []),
             "do": local_kwargs.get("do", []),
@@ -206,8 +209,9 @@ class ReplayWorkflow:
                 cond = call_kwargs.get("cond", [])
 
                 work_df = raw_df
+                fixed = replay_context.get("covariate_target", "fixed") == "fixed"
                 if subsample:
-                    if covariates is not None and len(covariates) > 0:
+                    if fixed and covariates is not None and len(covariates) > 0:
                         work_df = context._subsample_rows_stratified(
                             raw_df,
                             covariates=covariates,
@@ -231,8 +235,11 @@ class ReplayWorkflow:
                     rep_m_total += int(work_df.shape[0])
 
                 if covariates is not None and len(covariates) > 0:
+                    if covariate_read_payload is not None:
+                        raise ValueError("Only one stratified read_data source is supported.")
                     covariate_read_payload = {
                         "raw_df": work_df,
+                        "population_df": raw_df if subsample and fixed else None,
                         "covariates": covariates,
                         "cond": cond,
                     }
@@ -246,8 +253,10 @@ class ReplayWorkflow:
         if covariate_read_payload is not None:
             res = context._inference_workflow._solve_covariate_read_data_by_strata(
                 retry=retry,
+                formula=replay_context.get("formula"),
                 base_bounder=replay_bounder,
                 raw_df=covariate_read_payload["raw_df"],
+                population_df=covariate_read_payload["population_df"],
                 covariates=covariate_read_payload["covariates"],
                 cond=covariate_read_payload["cond"],
                 maxtime=maxtime,
@@ -357,8 +366,11 @@ class ReplayWorkflow:
                     rep_m_total += int(work_df.shape[0])
 
                 if covariates is not None and len(covariates) > 0:
+                    if covariate_read_payload is not None:
+                        raise ValueError("Only one stratified read_data source is supported.")
                     covariate_read_payload = {
                         "raw_df": work_df,
+                        "population_df": raw_df if subsample else None,
                         "covariates": covariates,
                         "cond": cond,
                     }
@@ -372,6 +384,7 @@ class ReplayWorkflow:
             res = context._solve_covariate_read_data_by_strata(
                 base_bounder=replay_bounder,
                 raw_df=covariate_read_payload["raw_df"],
+                population_df=covariate_read_payload["population_df"],
                 covariates=covariate_read_payload["covariates"],
                 cond=covariate_read_payload["cond"],
                 maxtime=maxtime,

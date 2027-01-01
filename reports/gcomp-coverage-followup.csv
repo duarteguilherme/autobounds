@@ -1,0 +1,3 @@
+design,target,n,lower,upper,reps,failed,covered,coverage_given_fit,mcse,mean_width,directional_fraction
+regular,ATE,500,0.25,0.25,2000,0,1900,0.95,0.004873397,0.1717907,0
+tie,benefit,100,0,0.5,2000,0,1848,0.924,0.005925538,0.7604455,1

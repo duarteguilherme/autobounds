@@ -300,6 +300,7 @@ class causalProblem:
         verbose_optimizer,
         limits,
         return_dgps=False,
+        population_df=None,
     ):
         return self._inference_workflow._solve_covariate_read_data_by_strata(
             base_bounder,
@@ -311,6 +312,7 @@ class causalProblem:
             verbose_optimizer,
             limits,
             return_dgps,
+            population_df=population_df,
         )
 
     def _prepare_replay_context(self):
@@ -567,12 +569,27 @@ class causalProblem:
         return self._default_bounder.load_data_gaussian(*args, **kwargs)
 
     def read_data(self, *args, **kwargs):
-        """Record raw observations, optionally with do='A=0,B=1' or do=['A','B']."""
+        """Record observations or interventions (do='A=0,B=1' or do=['A','B']).
+
+        With external covariates, use adjustment="gcomp" for model-based
+        standardization. An optional estimator implements fit and predict_proba.
+        The default empirical adjustment keeps observed strata separate.
+        """
         data_kwargs = self._normalize_read_data_args(args, kwargs)
+        if data_kwargs["adjustment"] not in ("empirical", "gcomp"):
+            raise ValueError("adjustment must be empirical or gcomp")
+        gcomp = data_kwargs["adjustment"] == "gcomp"
+        if not gcomp and (data_kwargs["estimator"] is not None or
+                          data_kwargs["factorization"] != "joint"):
+            raise ValueError("estimator and factorization require adjustment='gcomp'")
         raw = data_kwargs["raw"]
         if raw is None:
             raise Exception("Data was not introduced!")
         datam = deepcopy(raw) if isinstance(raw, pd.DataFrame) else pd.read_csv(raw)
+        if gcomp:
+            from .workflows.gcomp import validate_data
+            validate_data(self, datam, data_kwargs)
+            data_kwargs["raw"] = datam
         if data_kwargs["do"]:
             from .data_utils import normalize_raw_do
             if self.continuous_outcome or data_kwargs["cond"] or data_kwargs["covariates"]:
@@ -654,6 +671,21 @@ class causalProblem:
         return self._default_bounder.write_program(*args, **kwargs)
 
     def solve(self, *args, **kwargs):
+        if any(step["kwargs"].get("adjustment") == "gcomp"
+               for step in self._operation_log if step["method"] == "read_data"):
+            from .workflows.gcomp import solve_gcomp
+            return solve_gcomp(self, *args, **kwargs)
+        if "experimental_pooling" in kwargs:
+            raise ValueError("experimental_pooling requires adjustment='gcomp'")
+        if (self._has_covariates and not self.continuous_outcome and not self._bounders
+                and kwargs.get("ci_method") != "kl_subsampling"):
+            from .workflows.stratified import solve_adjusted
+            return solve_adjusted(self, args, kwargs)
+        if any(name in kwargs for name in ("covariate_target", "covariate_support", "crossfit")):
+            raise ValueError("These options require discrete stratified data")
+        return self._solve(*args, **kwargs)
+
+    def _solve(self, *args, **kwargs):
         # Simple path: one internal bounder, no orchestration requested.
         ci = kwargs.get("ci", False)
         if ci and kwargs.get("ci_method") == "kl_subsampling":
@@ -695,6 +727,7 @@ class causalProblem:
                 return self._solve_with_subsampling_ci(*args, **kwargs)
             if any(step["method"] == "read_data" for step in self._operation_log):
                 replay_context = self._prepare_replay_context()
+                replay_context["formula"] = kwargs.get("_strata_formula")
                 point_result, _, _, _ = self._solve_from_operation_log(
                     replay_context=replay_context,
                     maxtime=kwargs.get("maxtime", None),

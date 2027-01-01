@@ -170,6 +170,11 @@ def get_str_q(qlst):
 class Q():
     def __init__(self, event, cond = None):
         self._event = clean_list(self.verify_list(event))
+        # Products of marginal probabilities cannot be standardized by
+        # averaging. A parsed joint event is marked separately by Bounder.p.
+        self._product = getattr(event, "_product", None)
+        if self._product is None:
+            self._product = any(len(names) > 1 for _, names in self._event)
         self._cond = cond
         if cond is not None:
             self._cond = clean_list(self.verify_list(cond))
@@ -229,7 +234,9 @@ class Q():
         q2 = ensure_q_instance(q2)
         if self._cond is None:
             if q2._cond is None:
-                return Q(self._event + q2._event)
+                result = Q(self._event + q2._event)
+                result._product = self._product or q2._product
+                return result
             else:
                 return Q(add_list(mul_list(self._event, q2._cond), q2._event),
                          cond = q2._cond)
@@ -250,7 +257,9 @@ class Q():
         q2 = ensure_q_instance(q2)
         if self._cond is None:
             if q2._cond is None:
-                return Q(self._event + [(-c, terms) for c, terms in q2._event])
+                result = Q(self._event + [(-c, terms) for c, terms in q2._event])
+                result._product = self._product or q2._product
+                return result
             else:
                 return Q(sub_list(mul_list(self._event, q2._cond), q2._event),
                             cond = q2._cond)
@@ -271,7 +280,12 @@ class Q():
         q2 = ensure_q_instance(q2)
         if self._cond is None:
             if q2._cond is None:
-                return Q(mul_list(self._event, q2._event))
+                result = Q(mul_list(self._event, q2._event))
+                def nonconstant(query):
+                    return any(names != ["1"] and names for _, names in query._event)
+                result._product = (self._product or q2._product or
+                                   (nonconstant(self) and nonconstant(q2)))
+                return result
             else:
                 return Q(mul_list(self._event, q2._event), q2._cond)
         else:

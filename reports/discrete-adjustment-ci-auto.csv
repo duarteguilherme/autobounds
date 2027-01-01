@@ -1,0 +1,2 @@
+model,strata,n,seed,solver,symbolic,draws,lower,upper,ci_lower,ci_upper,max_error,seconds
+identified,32,2400,42,auto,32,30,0.3797953203020339,0.3797953203020339,0.3495087702453686,0.4060711322757673,0.0,0.89873161399737
